@@ -11,6 +11,40 @@ const EXITED_SESSION_TTL_MS = 30 * 60 * 1000;
 // data handler killed the runtime. Split long partials and cap the retained characters.
 const MAX_PARTIAL_BYTES = 64 * 1024;
 const MAX_BUFFERED_CHARS = 8 * 1024 * 1024;
+const MAX_SEARCH_CHARS = 4 * 1024 * 1024;
+// A per-session limit alone still allows hundreds of completed sessions to
+// retain gigabytes. Bound history independently of live process/search state.
+// Units estimate UTF-16 characters plus per-row/metadata overhead, not RSS.
+const MAX_COMPLETED_HISTORY_UNITS = 32 * 1024 * 1024;
+const MAX_COMPLETED_SESSIONS = 512;
+
+function pruneCompletedHistory() {
+  const completed = [];
+  let units = 0;
+  const add = (map, key, session, weight) => {
+    units += weight;
+    completed.push({map, key, session, weight});
+  };
+  for (const [pid, session] of processSessions) {
+    if (!session.exited || session.child) continue;
+    add(processSessions, pid, session, 256 + session.bufferedChars + session.lines.length * 32 +
+      session.partial.length + (session.lastPartialRead?.length || 0) + (session.command?.length || 0));
+  }
+  for (const [id, session] of searchSessions) {
+    if (session.status === 'running') continue;
+    add(searchSessions, id, session, 256 + session.resultChars + session.results.length * 32 +
+      (session.pattern?.length || 0) + (session.path?.length || 0) + (session.warning?.length || 0));
+  }
+  if (units <= MAX_COMPLETED_HISTORY_UNITS && completed.length <= MAX_COMPLETED_SESSIONS) return;
+  completed.sort((a,b) => a.session.finishedAt - b.session.finishedAt);
+  let count = completed.length;
+  for (const item of completed) {
+    if (units <= MAX_COMPLETED_HISTORY_UNITS && count <= MAX_COMPLETED_SESSIONS) break;
+    item.map.delete(item.key);
+    units -= item.weight;
+    count--;
+  }
+}
 
 function trimBuffer(session) {
   const overflow = session.lines.length - liveConfig('maxBufferedLines');
@@ -79,6 +113,7 @@ export function createProcessSession({ pid, child, command, shell }) {
     // display initial output and advance the ordinary read cursor, but the first
     // wait must still be able to match that retained output once.
     waitCursor: 0,
+    waitCursorColumn: 0,
     exitCode: null,
     signal: null,
     exited: false,
@@ -89,9 +124,25 @@ export function createProcessSession({ pid, child, command, shell }) {
   return session;
 }
 
-function drainPartial(session) {  while (session.partial.length > MAX_PARTIAL_BYTES) {
-    pushLine(session, session.partial.slice(0, MAX_PARTIAL_BYTES));
-    session.partial = session.partial.slice(MAX_PARTIAL_BYTES);
+// Offsets are UTF-16 code units, but no returned page may end halfway
+// through a supplementary Unicode character.
+function unicodePrefixLength(text, limit, allowOneCharacter = false) {
+  let end = Math.min(text.length, limit);
+  if (end > 0 && end < text.length) {
+    const left = text.charCodeAt(end - 1);
+    const right = text.charCodeAt(end);
+    if (left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff) {
+      end = end === 1 && allowOneCharacter ? 2 : end - 1;
+    }
+  }
+  return end;
+}
+
+function drainPartial(session) {
+  while (session.partial.length > MAX_PARTIAL_BYTES) {
+    const end = unicodePrefixLength(session.partial, MAX_PARTIAL_BYTES);
+    pushLine(session, session.partial.slice(0, end));
+    session.partial = session.partial.slice(end);
     session.partialSplit = true;
   }
 }
@@ -119,6 +170,16 @@ export function markProcessExited(session, code, signal) {
   session.finishedAt = Date.now();
   trimBuffer(session);
   notify(session);
+  pruneCompletedHistory();
+}
+
+export function releaseProcessChild(session) {
+  // exit may precede stdio close, so retain the child until streams finish.
+  session.child = null;
+  if (session.partial) { pushLine(session, session.partial); session.partial = ''; }
+  trimBuffer(session);
+  notify(session);
+  pruneCompletedHistory();
 }
 
 export function getProcessSession(pid) {
@@ -162,10 +223,14 @@ export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity)
     const suffix = line.slice(skip);
     const room = remaining - (parts.length ? 1 : 0);
     if (room <= 0) break;
-    if (suffix.length > room) {
+    const end = unicodePrefixLength(suffix, room, parts.length === 0);
+    if (end < suffix.length) {
       // Preserve the undispatched tail rather than consuming then truncating it.
-      parts.push(suffix.slice(0, room));
-      session.cursorColumn = skip + room;
+      // If the next whole character does not fit, leave it for the next page.
+      if (end > 0) {
+        parts.push(suffix.slice(0, end));
+        session.cursorColumn = skip + end;
+      }
       break;
     }
     parts.push(suffix);
@@ -188,7 +253,9 @@ export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity)
       ? session.lastPartialRead || '' : '';
     const room = remaining - (parts.length ? 1 : 0);
     if (room > 0) {
-      const delta = session.partial.slice(sent.length, sent.length + room);
+      const suffix = session.partial.slice(sent.length);
+      const end = unicodePrefixLength(suffix, room, parts.length === 0);
+      const delta = suffix.slice(0, end);
       if (delta) {
         parts.push(delta);
         session.lastPartialRead = sent + delta;
@@ -244,6 +311,8 @@ export function createSearchSession({ type, pattern, path, filePattern }) {
     startedAt: Date.now(),
     finishedAt: null,
     results: [],
+    resultChars: 0,
+    resultBudgetReached: false,
     status: 'running',
     error: null,
     warning: null,
@@ -257,21 +326,33 @@ export function createSearchSession({ type, pattern, path, filePattern }) {
 }
 
 export function appendSearchResults(session, results) {
-  if (!results.length) return;
-  session.results.push(...results);
+  if (session.status !== 'running' || session.resultBudgetReached) return false;
+  for (const result of results) {
+    if (session.resultChars + result.length > MAX_SEARCH_CHARS) {
+      session.resultBudgetReached = true;
+      const warning = 'Search result memory budget reached; narrow the search to retrieve more matches.';
+      session.warning = session.warning ? session.warning + '; ' + warning : warning;
+      break;
+    }
+    session.results.push(result);
+    session.resultChars += result.length;
+  }
   session.lastActivityAt = Date.now();
   notify(session);
+  return !session.resultBudgetReached;
 }
 
 export function finishSearchSession(session, status, error = null) {
+  if (session.finishedAt !== null) return;
   session.status = status;
   session.error = error ? String(error) : null;
   session.finishedAt = Date.now();
   session.cancel = null;
   const release = session.release;
   session.release = null;
-  if (release) void Promise.resolve(release()).catch(() => {});
+  try { if (release) void Promise.resolve(release()).catch(() => {}); } catch {}
   notify(session);
+  pruneCompletedHistory();
 }
 
 export function getSearchSession(id) {
@@ -295,6 +376,7 @@ export function sweep(now = Date.now()) {
   for (const [id, session] of searchSessions) {
     if (session.status !== 'running' && session.finishedAt && now - session.finishedAt > EXITED_SESSION_TTL_MS) searchSessions.delete(id);
   }
+  pruneCompletedHistory();
 }
 
 // Eviction used to run only inside list_sessions/list_searches, so an agent that never

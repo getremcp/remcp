@@ -273,7 +273,7 @@ test('Linux Wayland portal clicks keep a real press interval before release', as
   const pointerBody = linuxSource.match(/export async function pointer\(args = \{\}\) \{[\s\S]*?(?=export async function dragDrop)/)?.[0] || '';
   assert.match(
     pointerBody,
-    /portalPointerButton\(buttonName, true, portalOptions\);[\s\S]{0,300}setTimeout\(resolve, 60\)[\s\S]{0,200}portalPointerButton\(buttonName, false, portalOptions\)/,
+    /withPressedInput\(\[buttonName\], \(button, pressed\) => portalPointerButton\(button, pressed, portalOptions\),\s*\(\) => new Promise\(resolve => setTimeout\(resolve, 60\)\)\)/,
     'Wayland portal click must not collapse button-down and button-up into a zero-duration gesture',
   );
 });
@@ -322,12 +322,12 @@ test('Linux Wayland portal drag settles the source and preserves pressed state t
   const dragBody = linuxSource.match(/export async function dragDrop\(args = \{\}\) \{[\s\S]*?(?=export async function scroll)/)?.[0] || '';
   assert.match(
     dragBody,
-    /portalMoveTo\(fromX, fromY, portalOptions\);[\s\S]{0,420}setTimeout\(resolve, 60\)[\s\S]{0,220}portalPointerButton\(button, true, portalOptions\)/,
+    /portalMoveTo\(fromX, fromY, portalOptions\);[\s\S]{0,420}setTimeout\(resolve, 60\)[\s\S]{0,220}withPressedInput\(\[button\]/,
     'Wayland portal drag must let the target observe the source position before button-down',
   );
-  const pressIndex = dragBody.indexOf("await portalPointerButton(button, true, portalOptions);");
+  const pressIndex = dragBody.indexOf("await withPressedInput([button],");
   const moveIndex = dragBody.indexOf("await portalMoveTo(toX, toY, portalOptions);", pressIndex);
-  const releaseIndex = dragBody.indexOf("await portalPointerButton(button, false, portalOptions);", moveIndex);
+  const releaseIndex = dragBody.indexOf("\n    });", moveIndex);
   const releaseReassertIndex = dragBody.lastIndexOf("await portalMoveTo(toX, toY, portalOptions);", releaseIndex);
   assert.ok(
     pressIndex >= 0 && moveIndex > pressIndex && releaseReassertIndex > moveIndex && releaseIndex > releaseReassertIndex,

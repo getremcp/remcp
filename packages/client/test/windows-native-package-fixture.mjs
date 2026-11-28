@@ -20,6 +20,7 @@ export function stageWindowsNativeClientFixture(packageRoot) {
    'windows-owned-job-source.mjs','windows-interop.mjs']){
   fs.copyFileSync(path.join(source,name),path.join(entry,name));
  }
+ fs.copyFileSync(path.resolve('src/windows-recovery-state.mjs'),path.join(root,'src','windows-recovery-state.mjs'));
  fs.cpSync(path.join(source,'native'),path.join(entry,'native'),{recursive:true});
  return entry;
 }

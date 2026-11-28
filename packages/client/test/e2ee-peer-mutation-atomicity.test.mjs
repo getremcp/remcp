@@ -167,3 +167,31 @@ test('owner can list approved peers while a stale write lock blocks modification
     assert.equal(vault.stats().writes,0);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('legacy read grants show owner reapproval required without vault writes',async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'remcp-e2ee-legacy-audit-'));
+  try{
+    const [legacy,scoped,control]=await Promise.all(
+      Array.from({length:3},()=>createE2eeIdentity()));
+    const record={version:1,deviceId:config.deviceId,
+      pairing:e2eePairingBinding(config),identity:{publicKey:'test-device-only'},
+      peers:[
+        {fingerprint:legacy.fingerprint,publicKey:legacy.publicKey,mode:'read',label:'legacy'},
+        {fingerprint:scoped.fingerprint,publicKey:scoped.publicKey,
+          mode:'read',tools:['get_system_info'],label:'scoped'},
+        {fingerprint:control.fingerprint,publicKey:control.publicKey,
+          mode:'control',label:'control'},
+      ]};
+    const vault=fakeVault(record);
+    const listed=await manageE2eePeer(config,'peers',{}, {directory,vault});
+    assert.deepEqual(listed[0],{fingerprint:legacy.fingerprint,mode:'read',
+      label:'legacy',readToolsBlocked:true,
+      remediation:'Reapprove this peer locally with an explicit --tools allowlist.'});
+    assert.deepEqual(listed[1],{fingerprint:scoped.fingerprint,mode:'read',
+      tools:['get_system_info'],label:'scoped'});
+    assert.deepEqual(listed[2],{fingerprint:control.fingerprint,mode:'control',
+      label:'control'});
+    assert.equal(vault.stats().writes,0,'audit must never mutate owner trust');
+    assert.deepEqual(vault.get(),record,'legacy grant remains unchanged');
+  }finally{await rm(directory,{recursive:true,force:true});}
+});

@@ -18,7 +18,9 @@ $job = New-Object ReMcpOwnedJob
   $code = $job.Wait()
   [Console]::WriteLine(('{"empty":true,"exitCode":' + $code + '}'))
 } catch {
-  if ($_.Exception.Message -like '*REMCP_WINDOWS_PAYLOAD_BLOCKED*') { [Console]::Error.WriteLine('REMCP_WINDOWS_PAYLOAD_BLOCKED') }
+  if (($_.Exception.Message -like '*REMCP_WINDOWS_PAYLOAD_BLOCKED*') -or ($_.Exception.Message -like '*REMCP_WINDOWS_SOURCE_BLOCKED*')) {
+    [Console]::Error.WriteLine('REMCP_WINDOWS_PAYLOAD_BLOCKED')
+  }
   $cause = $_.Exception.GetBaseException()
   [Console]::Error.WriteLine(('Windows owned job failed (' + $cause.GetType().Name + '; code=' + $cause.NativeErrorCode + ').'))
   exit 1

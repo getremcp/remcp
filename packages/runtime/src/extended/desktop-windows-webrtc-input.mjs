@@ -212,4 +212,3 @@ export function createWindowsWebRtcInput({spawnFn=spawn,env=process.env,deadline
   async close(){if(worker)await worker.close();},
  };
 }
-

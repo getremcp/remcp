@@ -26,6 +26,29 @@ class ScreenCastRequestTimeout(TimeoutError):
 
 
 
+async def _joined_portal_call(call, *args):
+    """Cancellation does not interrupt a blocking D-Bus thread.
+
+    Join the bounded native call before releasing its owning resources.
+    Repeated task cancellation cannot allow a late portal side effect to
+    cross the cleanup barrier.
+    """
+    task = asyncio.create_task(asyncio.to_thread(call, *args))
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            cancelled = error
+        except Exception:
+            break
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()
+        raise cancelled
+    return task.result()
+
+
 def unwrap(value):
     return value.unpack() if isinstance(value, GLib.Variant) else value
 
@@ -81,11 +104,14 @@ class ScreenCastGrant:
         self.fd = None
         self._closed_subscription = None
         self._pending_requests = {}
+        self._start_task = None
+        self._start_done = None
+        self._close_task = None
 
     async def _close_request(self, path):
         """Release an unfinished OS-owned dialog without granting permission."""
         try:
-            await asyncio.to_thread(
+            await _joined_portal_call(
                 self.connection.call_sync, SERVICE, path,
                 "org.freedesktop.portal.Request", "Close", None, None,
                 Gio.DBusCallFlags.NONE, 3_000, None)
@@ -121,7 +147,7 @@ class ScreenCastGrant:
         answered = False
         try:
             params = GLib.Variant(signature, (*args, opts))
-            reply = await asyncio.to_thread(
+            reply = await _joined_portal_call(
                 self.connection.call_sync, SERVICE, DESKTOP, SCREENCAST, method,
                 params, GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE,
                 15_000, None)
@@ -138,6 +164,12 @@ class ScreenCastGrant:
             return result
         finally:
             self._pending_requests.pop(expected_path, None)
+            # Stop may have rejected the response before the blocking call
+            # returned. Consume its exception even when nobody awaited it.
+            if not future.done():
+                future.cancel()
+            elif not future.cancelled():
+                future.exception()
             self.connection.signal_unsubscribe(subscription)
             if not answered:
                 # A timeout, cancellation, or Stop must not leave a stale
@@ -160,18 +192,28 @@ class ScreenCastGrant:
             self.token_received(None)
 
     async def start(self):
-        if self.session or self.closed:
+        if self.session or self.closed or self._start_task is not None:
             raise RuntimeError("Portal grant already used")
+        self._start_task = asyncio.current_task()
+        self._start_done = asyncio.Event()
         try:
+            # XDG Session paths are derived from the caller's unique D-Bus
+            # name and the supplied random session_handle_token. Reserve
+            # this exact path before CreateSession can race with Stop.
+            unique = self.connection.get_unique_name()
+            if not unique or not unique.startswith(":"):
+                raise RuntimeError("Missing session bus unique name")
+            token = "remcp_" + secrets.token_hex(12)
+            self.session = ("/org/freedesktop/portal/desktop/session/" +
+                            unique[1:].replace(".", "_") + "/" + token)
             created = await self._request(
                 "CreateSession", "(a{sv})", (),
-                {"session_handle_token": GLib.Variant(
-                    "s", "remcp_" + secrets.token_hex(12))})
+                {"session_handle_token": GLib.Variant("s", token)})
             handle = unwrap(created.get("session_handle"))
-            if not isinstance(handle, str) or not handle.startswith(
-                    "/org/freedesktop/portal/desktop/session/"):
+            if handle != self.session:
                 raise RuntimeError("Invalid ScreenCast session handle")
-            self.session = handle
+            if self.closed:
+                raise RuntimeError("Screen sharing was stopped during OS consent")
 
             def session_closed(_conn, _sender, _path, _interface, _signal, _args, _data):
                 self.event_loop.call_soon_threadsafe(self.closed_event.set)
@@ -192,7 +234,7 @@ class ScreenCastGrant:
             token = unwrap(started.get("restore_token"))
             self._remember_start_token(token)
             node_id, serial = stream_from_response(started)
-            result, fds = await asyncio.to_thread(
+            result, fds = await _joined_portal_call(
                 self.connection.call_with_unix_fd_list_sync,
                 SERVICE, DESKTOP, SCREENCAST, "OpenPipeWireRemote",
                 GLib.Variant("(oa{sv})", (self.session, {})),
@@ -210,35 +252,63 @@ class ScreenCastGrant:
             self.fd = fd
             return fd, node_id, serial
         except BaseException:
-            await self.close()
+            # An external Stop waits for this start to finish. Do not
+            # await that same Stop from inside start's exception handler.
+            if self._close_task is None:
+                await self.close()
             raise
+        finally:
+            self._start_done.set()
+            self._start_task = None
 
     async def close(self):
-        if self.closed:
-            return
-        self.closed = True
-        self.closed_event.set()
-        for future in tuple(self._pending_requests.values()):
-            if not future.done():
-                future.set_exception(PermissionError(
-                    "Screen sharing stopped before OS approval"))
-        if self._closed_subscription:
-            self.connection.signal_unsubscribe(self._closed_subscription)
-            self._closed_subscription = None
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-        if self.session:
-            try:
-                await asyncio.to_thread(
-                    self.connection.call_sync, SERVICE, self.session,
-                    "org.freedesktop.portal.Session", "Close", None,
-                    None, Gio.DBusCallFlags.NONE, 3_000, None)
-            except GLib.Error:
-                pass
-            self.session = None
-        self.glib_loop.quit()
-        await asyncio.to_thread(self.glib_thread.join, 2)
+        if self._close_task is None:
+            self.closed = True
+            self.closed_event.set()
+            for future in tuple(self._pending_requests.values()):
+                if not future.done():
+                    future.set_exception(PermissionError(
+                        "Screen sharing stopped before OS approval"))
+            wait_start = self._start_task is not None and self._start_task is not asyncio.current_task()
+            self._close_task = asyncio.create_task(self._finish_close(wait_start))
+        await asyncio.shield(self._close_task)
+
+    async def _finish_close(self, wait_start):
+        if wait_start:
+            await self._start_done.wait()
+        failure = None
+        try:
+            if self._closed_subscription:
+                try:
+                    self.connection.signal_unsubscribe(self._closed_subscription)
+                    self._closed_subscription = None
+                except Exception as error:
+                    failure = error
+            if self.fd is not None:
+                try:
+                    os.close(self.fd)
+                    self.fd = None
+                except OSError as error:
+                    failure = failure or error
+            if self.session:
+                try:
+                    await asyncio.to_thread(
+                        self.connection.call_sync, SERVICE, self.session,
+                        "org.freedesktop.portal.Session", "Close", None,
+                        None, Gio.DBusCallFlags.NONE, 3_000, None)
+                    self.session = None
+                except GLib.Error as error:
+                    # Only an explicitly absent object confirms that the
+                    # session is gone. A transport timeout is not a receipt.
+                    if Gio.DBusError.get_remote_error(error) == "org.freedesktop.DBus.Error.UnknownObject":
+                        self.session = None
+                    else:
+                        failure = failure or error
+        finally:
+            self.glib_loop.quit()
+            await asyncio.to_thread(self.glib_thread.join, 2)
+        if failure is not None:
+            raise failure
 
 
 def preflight_portal():

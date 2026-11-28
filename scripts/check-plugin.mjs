@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { inflateSync } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 function paeth(a, b, c) {
@@ -149,6 +149,54 @@ export function hostedToolNamesForProfile(root, profile = 'compact') {
   return new Set(names);
 }
 
+// Accept only the deterministic, single-disk, UTF-8 stored ZIP profile used by
+// skill-archive.mjs. Local and central headers must describe the very same bytes.
+export function parseStoredPluginArchive(zip) {
+  const valid=(condition,message)=>assert.ok(condition,'ZIP '+message);
+  valid(Buffer.isBuffer(zip)&&zip.length>=22,'end record missing');
+  const end=zip.length-22;
+  valid(zip.readUInt32LE(end)===0x06054b50&&zip.readUInt16LE(end+20)===0,'end record or trailing data');
+  const count=zip.readUInt16LE(end+10),centralStart=zip.readUInt32LE(end+16);
+  valid(zip.readUInt16LE(end+4)===0&&zip.readUInt16LE(end+6)===0&&
+    zip.readUInt16LE(end+8)===count&&count>0,'multi-disk or invalid entry count');
+  valid(centralStart<=end&&zip.readUInt32LE(end+12)===end-centralStart,'central directory bounds');
+  const entries=new Map(),locals=[];
+  let offset=0;
+  while(offset<centralStart){
+    valid(locals.length<count&&offset+30<=centralStart&&zip.readUInt32LE(offset)===0x04034b50,'local header');
+    valid(zip.readUInt16LE(offset+4)===20&&zip.readUInt16LE(offset+6)===0x0800&&
+      zip.readUInt16LE(offset+8)===0&&zip.readUInt16LE(offset+10)===0&&
+      zip.readUInt16LE(offset+12)===0x0021&&zip.readUInt16LE(offset+28)===0,'unsupported local metadata');
+    const crc=zip.readUInt32LE(offset+14),size=zip.readUInt32LE(offset+18),length=zip.readUInt16LE(offset+26);
+    const start=offset+30+length;
+    valid(length>0&&zip.readUInt32LE(offset+22)===size&&start+size<=centralStart,'local entry bounds');
+    const nameBytes=zip.subarray(offset+30,start),name=nameBytes.toString('utf8');
+    valid(Buffer.from(name,'utf8').equals(nameBytes)&&!name.includes('\\')&&!name.includes('\0')&&
+      !name.includes(':')&&name.split('/').every(part=>part&&part!=='.'&&part!=='..')&&!entries.has(name),'invalid or duplicate entry name');
+    const data=zip.subarray(start,start+size);
+    valid((crc32(data)>>>0)===crc,'local CRC mismatch');
+    entries.set(name,data);locals.push({offset,nameBytes,crc,size});offset=start+size;
+  }
+  valid(offset===centralStart&&locals.length===count,'local entry count mismatch');
+  for(const entry of locals){
+    valid(offset+46<=end&&zip.readUInt32LE(offset)===0x02014b50,'central header');
+    const length=zip.readUInt16LE(offset+28);
+    valid(zip.readUInt16LE(offset+4)===20&&zip.readUInt16LE(offset+6)===20&&
+      zip.readUInt16LE(offset+8)===0x0800&&zip.readUInt16LE(offset+10)===0&&
+      zip.readUInt16LE(offset+12)===0&&zip.readUInt16LE(offset+14)===0x0021&&
+      zip.readUInt16LE(offset+30)===0&&zip.readUInt16LE(offset+32)===0&&
+      zip.readUInt16LE(offset+34)===0&&zip.readUInt16LE(offset+36)===0&&
+      zip.readUInt32LE(offset+38)===0,'unsupported central attributes');
+    valid(zip.readUInt32LE(offset+16)===entry.crc&&zip.readUInt32LE(offset+20)===entry.size&&
+      zip.readUInt32LE(offset+24)===entry.size&&zip.readUInt32LE(offset+42)===entry.offset,'central CRC, size or offset mismatch');
+    valid(length===entry.nameBytes.length&&offset+46+length<=end&&
+      zip.subarray(offset+46,offset+46+length).equals(entry.nameBytes),'central entry name mismatch');
+    offset+=46+length;
+  }
+  valid(offset===end,'central directory trailing data');
+  return entries;
+}
+
 export function checkPlugin(root = fileURLToPath(new URL('..', import.meta.url))) {
   const read = file => readFileSync(join(root, file));
   const plugin = JSON.parse(read('plugin.json'));
@@ -262,32 +310,16 @@ export function checkPlugin(root = fileURLToPath(new URL('..', import.meta.url))
   }
   // Validate the actual uploads, not just the source tree. Our ZIP writer stores entries without
   // compression so this check runs in a bare checkout without installing an unzip dependency.
-  const parseArchive = zip => {
-    const entries = new Map();
-    let offset = 0;
-    while (offset + 30 <= zip.length && zip.readUInt32LE(offset) === 0x04034b50) {
-      assert.equal(zip.readUInt16LE(offset + 8), 0, 'archive entries must be stored');
-      const size = zip.readUInt32LE(offset + 18);
-      const nameLength = zip.readUInt16LE(offset + 26);
-      const extraLength = zip.readUInt16LE(offset + 28);
-      const name = zip.subarray(offset + 30, offset + 30 + nameLength).toString();
-      const start = offset + 30 + nameLength + extraLength;
-      assert.ok(start + size <= zip.length, 'truncated ZIP entry');
-      assert.ok(!entries.has(name), `duplicate ZIP entry: ${name}`);
-      entries.set(name, zip.subarray(start, start + size));
-      offset = start + size;
-    }
-    return entries;
-  };
 
-  const entries = parseArchive(read('submission/remcp-plugin.zip'));
+
+  const entries = parseStoredPluginArchive(read('submission/remcp-plugin.zip'));
   assert.deepEqual([...entries.keys()].sort(), files.sort(), 'archive must contain the entire portable plugin');
   for (const file of files) assert.deepEqual(entries.get(file), read(file), `stale archive entry: ${file}`);
 
   // OpenAI migrated the original Apps-form submission to a Plugin Directory package whose stable
   // name is app-6aaaba1295a4819195a4987e18e43428. Updates to that existing listing must carry
   // the migrated package name, while every other byte stays identical to the canonical archive.
-  const migratedEntries = parseArchive(read('submission/remcp-openai-existing-plugin.zip'));
+  const migratedEntries = parseStoredPluginArchive(read('submission/remcp-openai-existing-plugin.zip'));
   assert.deepEqual([...migratedEntries.keys()].sort(), files.sort(), 'migrated OpenAI archive must contain the same portable plugin files');
   for (const file of files.filter(file => file !== 'plugin.json')) {
     assert.deepEqual(migratedEntries.get(file), entries.get(file), `migrated OpenAI archive drift: ${file}`);
@@ -296,6 +328,16 @@ export function checkPlugin(root = fileURLToPath(new URL('..', import.meta.url))
   const migratedManifest = JSON.parse(migratedEntries.get('plugin.json').toString('utf8'));
   assert.equal(migratedManifest.name, 'app-6aaaba1295a4819195a4987e18e43428', 'migrated OpenAI archive must keep the existing portal package name');
   assert.deepEqual({ ...migratedManifest, name:canonicalManifest.name }, canonicalManifest, 'migrated OpenAI archive may differ only by manifest name');
+  const skillsOnly=parseStoredPluginArchive(read('submission/remcp-skills-only.zip'));
+  const skillFiles=files.filter(file=>file.startsWith('skills/'));
+  assert.deepEqual([...skillsOnly.keys()].sort(),['plugin.json',...skillFiles].sort(),
+    'skills-only ZIP must exclude MCP configuration and presentation assets');
+  for(const file of skillFiles)assert.deepEqual(skillsOnly.get(file),entries.get(file),`skills-only ZIP drift: ${file}`);
+  const skillsManifest=structuredClone(canonicalManifest);
+  const skillsInterface=skillsManifest.extensions['com.openai'].interface;
+  for(const field of ['logo','composerIcon','screenshots'])delete skillsInterface[field];
+  assert.deepEqual(JSON.parse(skillsOnly.get('plugin.json').toString('utf8')),skillsManifest,
+    'skills-only ZIP manifest must differ only by omitted presentation paths');
   return { skills: publishedSkills.length, repositorySkills: skills.length, files: files.length, version: plugin.version };
 }
 

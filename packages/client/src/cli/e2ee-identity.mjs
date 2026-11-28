@@ -65,7 +65,15 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
     // Reject local approval after rotation instead of trusting a new identity.
     if(expectedDeviceKey!==undefined&&record.identity?.publicKey!==expectedDeviceKey)
       throw new Error('E2EE device identity changed; request a fresh local approval');
-    if(action==='peers')return record.peers.map(({publicKey,...peer})=>peer);
+    if(action==='peers')return record.peers.map(({publicKey,...peer})=>({
+      ...peer,
+      // Old read grants without an owner-approved tool allowlist cannot call
+      // tools under the hardened device policy. Report the denial; never
+      // silently widen or persist the legacy grant.
+      ...(peer.mode==='read'&&(!Array.isArray(peer.tools)||!peer.tools.length)
+        ?{readToolsBlocked:true,remediation:'Reapprove this peer locally with an explicit --tools allowlist.'}
+        :{}),
+    }));
     const fingerprint=String(flags.fingerprint||'').toLowerCase();
     if(!/^[0-9a-f]{64}$/.test(fingerprint))throw new Error('An independently verified full fingerprint is required');
     if(action==='revoke'){

@@ -2,9 +2,10 @@ import path from 'node:path';
 import process from 'node:process';
 import { open } from 'node:fs/promises';
 
+import { withPressedInput, normalizePointerButton, parseKeyboardShortcut, keyboardShortcutFromArgs, xKeyboardPlan } from '../desktop-input-transaction.mjs';
 import { image, multi, text } from '../util.mjs';
 import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
-import { hasWaylandRemoteDesktopGrant, portalPointerButton, portalPointerMotion, portalPointerMotionAbsolute, portalScroll, portalShortcut, portalTypeText, waylandPortalCandidate } from '../wayland-remote-desktop.mjs';
+import { ensureWaylandRemoteDesktop, hasWaylandRemoteDesktopGrant, portalPointerButton, portalPointerMotion, portalPointerMotionAbsolute, portalScroll, portalShortcut, portalTypeText, waylandPortalCandidate } from '../wayland-remote-desktop.mjs';
 import {
   clamp,
   commandExists,
@@ -167,7 +168,8 @@ except Exception as exc:
 }
 
 export function normalizeShortcut(shortcut) {
-  return shortcut.toLowerCase().replace(/cmd|command|meta/g, 'super').replace(/control/g, 'ctrl');
+  const {modifiers,key}=xKeyboardPlan(shortcut);
+  return [...modifiers,key].join('+');
 }
 
 export function inputBackend(args = {}) {
@@ -179,13 +181,13 @@ export function portalPermissionHint(feature) {
 }
 
 export async function keyboard(args = {}) {
-  const shortcut = optionalString(args.shortcut) || (Array.isArray(args.keys) ? args.keys.join('+') : optionalString(args.key));
-  if (!shortcut) throw new Error('shortcut or key is required');
+  const shortcut = keyboardShortcutFromArgs(args);
+  parseKeyboardShortcut(shortcut);
   const backend = inputBackend(args);
   const wtypeArgs = () => {
-    const tokens = normalizeShortcut(shortcut).split('+').filter(Boolean);
-    const modifiers = tokens.slice(0,-1).map(v => ({ctrl:'ctrl',alt:'alt',shift:'shift',super:'logo'}[v])).filter(Boolean);
-    const key = tokens.at(-1);
+    const plan=xKeyboardPlan(shortcut);
+    const modifiers = plan.modifiers.map(v => ({ctrl:'ctrl',alt:'alt',shift:'shift',super:'logo'}[v]));
+    const key = plan.key;
     const argv = [];
     for (const mod of modifiers) argv.push('-M', mod);
     argv.push('-P', key, '-p', key);
@@ -194,20 +196,18 @@ export async function keyboard(args = {}) {
   };
   if (isWaylandSession()) {
     await focusExplicitWaylandInputTarget(args);
+    if (backend === 'auto' && hasWaylandRemoteDesktopGrant()) {
+      await portalShortcut(shortcut, { timeoutMs: 2500 });
+      return text('Sent '+shortcut+' via the Wayland Remote Desktop portal.');
+    }
     if (backend !== 'portal' && commandExists('wtype')) {
-      const result = await runFile('wtype', wtypeArgs(), { label: 'keyboard', allowFailure: true, timeout: 5000 });
-      if (result.code === 0) return text(`Sent ${shortcut} via wtype.`);
+      await runFile('wtype', wtypeArgs(), { label: 'keyboard', timeout: 5000 });
+      return text(`Sent ${shortcut} via wtype.`);
     }
     if (backend === 'portal') {
       if (!waylandPortalCandidate()) unavailable('Wayland keyboard input', 'no XDG RemoteDesktop portal is available');
       await portalShortcut(shortcut, { timeoutMs: 120_000 });
       return text(`Sent ${shortcut} via the Wayland Remote Desktop portal.`);
-    }
-    if (backend === 'auto' && hasWaylandRemoteDesktopGrant()) {
-      try {
-        await portalShortcut(shortcut, { timeoutMs: 2500 });
-        return text(`Sent ${shortcut} via the Wayland Remote Desktop portal.`);
-      } catch {}
     }
     if (backend === 'auto' && waylandPortalCandidate()) portalPermissionHint('Wayland keyboard input');
     unavailable('Wayland keyboard input', backend === 'x11'
@@ -215,9 +215,10 @@ export async function keyboard(args = {}) {
       : 'no working keyboard backend is available');
   }
   if (commandExists('xdotool')) {
+    const chord=normalizeShortcut(shortcut);
     const windowId = await inputWindowId(args);
     if (windowId) await focusInputWindow(windowId);
-    await runFile('xdotool', ['key','--clearmodifiers',...(windowId ? ['--window',windowId] : []),normalizeShortcut(shortcut)], { label: 'keyboard' });
+    await runFile('xdotool', ['key','--clearmodifiers',...(windowId ? ['--window',windowId] : []),chord], { label: 'keyboard' });
     return text(`Sent ${shortcut}${windowId ? ` to ${windowId}` : ''}.`);
   }
   if (commandExists('wtype')) {
@@ -232,20 +233,19 @@ export async function typeTextKeys(value, args = {}) {
   const backend = inputBackend(args);
   if (isWaylandSession()) {
     await focusExplicitWaylandInputTarget(args);
+    // Prefer a Unicode-capable wtype for non-ASCII text when installed; never replay a failed delivery.
+    if (backend === 'auto' && hasWaylandRemoteDesktopGrant() && (!/[^\x00-\x7f]/.test(String(value)) || !commandExists('wtype'))) {
+      await portalTypeText(String(value), { delayMs: delay, timeoutMs: 2500 });
+      return { stdout: '', stderr: '', code: 0, backend: 'xdg-desktop-portal' };
+    }
     if (backend !== 'portal' && commandExists('wtype')) {
-      const result = await runFile('wtype', ['-d', String(delay), '--', String(value)], { label: 'type text', timeout: 30_000, allowFailure: true });
-      if (result.code === 0) return { ...result, backend: 'wtype' };
+      const result = await runFile('wtype', ['-d', String(delay), '--', String(value)], { label: 'type text', timeout: 30_000 });
+      return { ...result, backend: 'wtype' };
     }
     if (backend === 'portal') {
       if (!waylandPortalCandidate()) unavailable('Wayland text input', 'no XDG RemoteDesktop portal is available');
       await portalTypeText(String(value), { delayMs: delay, timeoutMs: 120_000 });
       return { stdout: '', stderr: '', code: 0, backend: 'xdg-desktop-portal' };
-    }
-    if (backend === 'auto' && hasWaylandRemoteDesktopGrant()) {
-      try {
-        await portalTypeText(String(value), { delayMs: delay, timeoutMs: 2500 });
-        return { stdout: '', stderr: '', code: 0, backend: 'xdg-desktop-portal' };
-      } catch {}
     }
     if (backend === 'auto' && waylandPortalCandidate()) portalPermissionHint('Wayland text input');
     unavailable('Wayland text input', backend === 'x11'
@@ -263,7 +263,7 @@ export async function typeTextKeys(value, args = {}) {
 }
 
 export function buttonNumber(button) {
-  return String(button || 'left').toLowerCase() === 'right' ? '3' : String(button || 'left').toLowerCase() === 'middle' ? '2' : '1';
+  return {left:'1',middle:'2',right:'3'}[normalizePointerButton(button)];
 }
 
 let portalPointerState = null;
@@ -310,7 +310,7 @@ export async function portalMoveTo(x, y, options = {}) {
 export async function pointer(args = {}) {
   const action = requireEnum(args.action, 'action', ['move','click','double_click','right_click','down','up']);
   const x = Number(args.x), y = Number(args.y);
-  const buttonName = action === 'right_click' ? 'right' : String(args.button || 'left').toLowerCase();
+  const buttonName = normalizePointerButton(action === 'right_click' ? 'right' : args.button);
   const backend = inputBackend(args);
 
   const runXdotool = async () => {
@@ -327,17 +327,15 @@ export async function pointer(args = {}) {
     return true;
   };
 
+  let portalStarted = false;
   const runPortal = async timeoutMs => {
-    const portalOptions = { timeoutMs };
+    const portalOptions = { timeoutMs, state:await ensureWaylandRemoteDesktop({timeoutMs}) };
+    portalStarted = true;
     if (Number.isFinite(x) && Number.isFinite(y)) await portalMoveTo(x, y, portalOptions);
     else if (action === 'move') throw new Error('x and y are required for pointer move');
     const click = async () => {
-      await portalPointerButton(buttonName, true, portalOptions);
-      // A zero-duration press/release can be accepted by the portal transport but
-      // coalesced before the target toolkit observes a real click. Keep a short,
-      // human-scale hold so successful return means a deliverable button gesture.
-      await new Promise(resolve => setTimeout(resolve, 60));
-      await portalPointerButton(buttonName, false, portalOptions);
+      await withPressedInput([buttonName], (button, pressed) => portalPointerButton(button, pressed, portalOptions),
+        () => new Promise(resolve => setTimeout(resolve, 60)));
       await new Promise(resolve => setTimeout(resolve, 40));
     };
     if (action === 'click' || action === 'right_click') await click();
@@ -362,7 +360,7 @@ export async function pointer(args = {}) {
       try {
         await runPortal(2500);
         return text(`Pointer ${action} completed via the Wayland Remote Desktop portal.`);
-      } catch {}
+      } catch (error) { if (portalStarted) throw error; }
     }
     if (backend !== 'portal' && await runXdotool()) return text(`Pointer ${action} completed via XWayland xdotool.`);
     if (backend === 'auto' && waylandPortalCandidate()) portalPermissionHint('Wayland pointer control');
@@ -375,6 +373,7 @@ export async function pointer(args = {}) {
 
 export async function dragDrop(args = {}) {
   const backend = inputBackend(args);
+  const button = normalizePointerButton(args.button);
   const runXdotool = async () => {
     if (!commandExists('xdotool')) return false;
     const button = buttonNumber(args.button);
@@ -386,30 +385,31 @@ export async function dragDrop(args = {}) {
     ], { label: 'drag and drop' });
     return true;
   };
+  let portalStarted = false;
   const runPortal = async timeoutMs => {
-    const button = String(args.button || 'left').toLowerCase();
-    const portalOptions = { timeoutMs };
+    const portalOptions = { timeoutMs, state:await ensureWaylandRemoteDesktop({timeoutMs}) };
+    portalStarted = true;
     const fromX = Number(args.from_x), fromY = Number(args.from_y);
     const toX = Number(args.to_x), toY = Number(args.to_y);
     await portalMoveTo(fromX, fromY, portalOptions);
     // Give the compositor/toolkit one frame to observe the source position before
     // button-down. A transport ACK only proves that the portal accepted the event.
     await new Promise(resolve => setTimeout(resolve, 60));
-    await portalPointerButton(button, true, portalOptions);
-    await new Promise(resolve => setTimeout(resolve, clamp(args.hold_ms, 120, 60, 5000)));
+    await withPressedInput([button], (name, pressed) => portalPointerButton(name, pressed, portalOptions), async () => {
+      await new Promise(resolve => setTimeout(resolve, clamp(args.hold_ms, 120, 60, 5000)));
 
-    // Keep the pressed pointer on a single absolute-motion transition. Repeated
-    // absolute moves can cross EIS region/device contexts and lose the logical
-    // pressed state. The EIS helper converts the desktop target into region-local
-    // coordinates, so one target move is sufficient and preserves buttons=1.
-    await portalMoveTo(toX, toY, portalOptions);
-    await new Promise(resolve => setTimeout(resolve, clamp(args.duration_ms, 160, 80, 5000)));
-    // Reassert the final target immediately before release. On Mutter/XWayland this
-    // mirrors a real pointer-up gesture and ensures the release is delivered as a
-    // pointerup/mouseup at the dragged target instead of only clearing button state.
-    await portalMoveTo(toX, toY, portalOptions);
-    await new Promise(resolve => setTimeout(resolve, 40));
-    await portalPointerButton(button, false, portalOptions);
+      // Keep the pressed pointer on a single absolute-motion transition. Repeated
+      // absolute moves can cross EIS region/device contexts and lose the logical
+      // pressed state. The EIS helper converts the desktop target into region-local
+      // coordinates, so one target move is sufficient and preserves buttons=1.
+      await portalMoveTo(toX, toY, portalOptions);
+      await new Promise(resolve => setTimeout(resolve, clamp(args.duration_ms, 160, 80, 5000)));
+      // Reassert the final target immediately before release. On Mutter/XWayland this
+      // mirrors a real pointer-up gesture and ensures the release is delivered as a
+      // pointerup/mouseup at the dragged target instead of only clearing button state.
+      await portalMoveTo(toX, toY, portalOptions);
+      await new Promise(resolve => setTimeout(resolve, 40));
+    });
     await new Promise(resolve => setTimeout(resolve, 80));
   };
   if (isWaylandSession()) {
@@ -422,7 +422,7 @@ export async function dragDrop(args = {}) {
       try {
         await runPortal(2500);
         return jsonResult({ from:[args.from_x,args.from_y], to:[args.to_x,args.to_y], backend:'xdg-desktop-portal' });
-      } catch {}
+      } catch (error) { if (portalStarted) throw error; }
     }
     if (backend === 'x11') {
       unavailable('Wayland drag and drop', 'XTEST/xdotool drag events are not reliably delivered through GNOME Wayland; use backend=portal');

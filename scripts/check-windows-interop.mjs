@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {verifyWindowsNativeSignatures} from './windows-authenticode-evidence.mjs';
 const isPublic=fs.existsSync('packages/client/package.json');
 const {assertWindowsInteropPayload}=await import(isPublic?'../packages/client/src/cli/windows-interop-payload.mjs':'../src/cli/windows-interop-payload.mjs');
 const policy=JSON.parse(fs.readFileSync('distribution/windows-signing-publishers.json','utf8'));
@@ -22,25 +23,28 @@ function rejectBundledExecutables(root){
   }
  }
 }
+const signedEntries=[];
 for(const [root,name,dir] of roots){
  const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
  const packageMode=pkg.remcpWindowsInterop;
  if(requiredSigned&&packageMode===2) throw Error('Source-only Windows package has no bundled DLL to sign');
+ if(requiredSigned&&packageMode!==1) throw Error('Signed Windows package must use bundled native mode');
  if(requiredSourceRelease){
   const privateSourceRoot=!isPublic&&root==='.'&&pkg.name==='remcp-full'&&pkg.private===true&&pkg.remcpReleaseWindowsMode==='source';
   if(packageMode!==2||(!privateSourceRoot&&(pkg.private===true||pkg.remcpBuildProfile!=='dllfree-source-release')))
    throw Error('Windows source-only public release package identity is invalid: '+name);
  }
  if(requiredSourceRelease||packageMode===2) rejectBundledExecutables(root);
- assertWindowsInteropPayload(path.resolve(root),name);
+ assertWindowsInteropPayload(path.resolve(root),name,{cacheRoot:null});
  const text=fs.readFileSync(path.join(dir,'manifest.mjs'),'utf8');
  const manifest=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
  for(const [id,item] of Object.entries(manifest)){
   const source=fs.readFileSync(path.join(dir,id+'.cs'));
   if(crypto.createHash('sha256').update(source).digest('hex')!==item.sourceSha256) throw new Error('Windows helper source drift: '+id);
-  if(requiredSigned && (item.signatureStatus!=='Valid'||!policy.approvedSha1.includes(item.signerThumbprint))) throw new Error('Windows publisher signature is required before release: '+id);
+  if(requiredSigned) signedEntries.push({path:path.resolve(dir,id+'.dll'),item});
  }
 }
+if(requiredSigned) verifyWindowsNativeSignatures(signedEntries,policy.approvedSha1);
 console.log('Windows interop asset integrity verified'+
  (requiredSourceRelease?' as reviewed source-only release (no bundled compiled binaries)':
  requiredSigned?' with publisher signatures':'; Authenticode status is recorded in each manifest'));

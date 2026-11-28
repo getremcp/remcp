@@ -57,22 +57,23 @@ export async function sampleBrowserDevtools(session, action, durationMs, maxEven
     } finally { await session.send('Performance.disable').catch(() => {}); }
   }
   const unsubscribe = [];
+  const observeRoot = (method, callback) => session.observe(method, callback, { sessionId:'' });
   if (action === 'console') {
-    unsubscribe.push(session.observe('Runtime.consoleAPICalled', params => {
+    unsubscribe.push(observeRoot('Runtime.consoleAPICalled', params => {
       const level = String(params.type || 'log').slice(0, 24);
       const previews = (params.args || []).slice(0, 3).map(arg =>
         arg?.type === 'string' ? arg.value : arg?.description || (arg?.value == null ? arg?.type : String(arg.value)));
       add({ kind:'console', level, message:safeDevtoolsMessage(previews.join(' ')) });
     }));
-    unsubscribe.push(session.observe('Runtime.exceptionThrown', params => {
+    unsubscribe.push(observeRoot('Runtime.exceptionThrown', params => {
       add({ kind:'exception', level:'error', message:safeDevtoolsMessage(params.exceptionDetails?.text || 'Uncaught exception') });
     }));
-    unsubscribe.push(session.observe('Log.entryAdded', params => {
+    unsubscribe.push(observeRoot('Log.entryAdded', params => {
       add({ kind:'log', level:String(params.entry?.level || 'info').slice(0, 24),
         message:safeDevtoolsMessage(params.entry?.text || '') });
     }));
   } else {
-    unsubscribe.push(session.observe('Network.requestWillBeSent', params => {
+    unsubscribe.push(observeRoot('Network.requestWillBeSent', params => {
       const id = String(params.requestId || '');
       if (requests.size > 1000) requests.clear();
       const record = { kind:'request', method:String(params.request?.method || 'GET').slice(0, 12),
@@ -80,14 +81,14 @@ export async function sampleBrowserDevtools(session, action, durationMs, maxEven
       requests.set(id,record);
       add(record);
     }));
-    unsubscribe.push(session.observe('Network.responseReceived', params => {
+    unsubscribe.push(observeRoot('Network.responseReceived', params => {
       const original = requests.get(String(params.requestId || ''));
       if (!original) return;
       const status = Number(params.response?.status);
       original.status = Number.isFinite(status) ? status : null;
       original.resource_type = String(params.type || original.resource_type).slice(0,35);
     }));
-    unsubscribe.push(session.observe('Network.loadingFailed', params => {
+    unsubscribe.push(observeRoot('Network.loadingFailed', params => {
       const original = requests.get(String(params.requestId || ''));
       if (original) original.failed = true;
     }));

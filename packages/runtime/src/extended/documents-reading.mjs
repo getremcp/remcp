@@ -3,7 +3,7 @@ import process from 'node:process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { readDocxXmlText, readPdfText } from '../documents.mjs';
+import { decodeDocxXml, readDocxXmlText, readPdfText } from '../documents.mjs';
 import { openDirectoryPath } from '../tools/files.mjs';
 import { resolveSafePath, text } from '../util.mjs';
 import {
@@ -20,7 +20,8 @@ import {
   unavailable,
 } from './common.mjs';
 
-import { xmlEscape, xmlUnescape, descriptorAnchorsAvailable, openDocumentSource, openDocumentDirectoryPath, createAnchoredTempDirectory, readBounded, readDocumentFile, copyRegularNoFollow, snapshotDocumentFile, assertSafeExtractedTree, safePdfPattern, safeArchiveEntry, validateZipArchive, extractZip, createZip, commitDocumentOutput, ensureCreateTargetIsNew, writeOoxmlPart } from './documents-filesystem.mjs';
+import { openingTags, elementRecords } from './spreadsheet-xml.mjs';
+import { xmlEscape, descriptorAnchorsAvailable, openDocumentSource, openDocumentDirectoryPath, createAnchoredTempDirectory, readBounded, readDocumentFile, copyRegularNoFollow, snapshotDocumentFile, assertSafeExtractedTree, safePdfPattern, safeArchiveEntry, validateZipArchive, extractZip, createZip, commitDocumentOutput, ensureCreateTargetIsNew, writeOoxmlPart } from './documents-filesystem.mjs';
 
 export function newWorksheetName(value) {
   const name = optionalString(value) || 'Sheet1';
@@ -48,13 +49,17 @@ export async function createBlankDocxTree(root) {
 }
 
 export function workbookSheetPath(workbookXml, relsXml, requestedName) {
-  const sheets = [...workbookXml.matchAll(/<sheet\b[^>]*name="([^"]+)"[^>]*(?:r:id|id)="([^"]+)"[^>]*\/?>(?:<\/sheet>)?/g)].map(match => ({ name:xmlUnescape(match[1]), rid:match[2] }));
+  const sheets = [...openingTags(workbookXml, 'sheet')].filter(a => a.name && (a['r:id'] || a.id));
   const sheet = requestedName ? sheets.find(item => item.name.toLowerCase() === requestedName.toLowerCase()) : sheets[0];
   if (!sheet) throw new Error(requestedName ? `Worksheet not found: ${requestedName}` : 'Workbook contains no worksheets');
-  const relationships = [...relsXml.matchAll(/<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*\/?>/g)].map(match => ({ id:match[1], target:match[2] }));
-  const rel = relationships.find(item => item.id === sheet.rid);
-  if (!rel) throw new Error(`Relationship for worksheet ${sheet.name} was not found`);
-  const target = rel.target.replace(/^\//, '').replace(/\\/g, '/');
+  const matches = [...openingTags(relsXml, 'Relationship')].filter(a => a.Id === (sheet['r:id'] || sheet.id));
+  const [rel] = matches;
+  if (matches.length !== 1 || !rel.Target || (rel.TargetMode && rel.TargetMode !== 'Internal') ||
+      (rel.Type && !['http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/worksheet'].includes(rel.Type))) {
+    throw new Error(`Invalid or external relationship for worksheet ${sheet.name}`);
+  }
+  const target = rel.Target.replace(/^\//, '').replace(/\\/g, '/');
   if (!safeArchiveEntry(target)) throw new Error(`Worksheet relationship contains an unsafe path: ${target}`);
   const relative = path.posix.normalize(target.startsWith('xl/') ? target : path.posix.join('xl', target));
   if (!relative.startsWith('xl/') || relative.split('/').includes('..')) throw new Error(`Worksheet relationship escapes the workbook: ${target}`);
@@ -63,27 +68,25 @@ export function workbookSheetPath(workbookXml, relsXml, requestedName) {
 
 export function readSharedStrings(xml) {
   if (!xml) return [];
-  return [...xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(match => [...match[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(textMatch => xmlUnescape(textMatch[1])).join(''));
+  return Array.from(elementRecords(xml, 'si'), record => record.values.t ?? '');
 }
 
 export function readWorksheetCells(xml, sharedStrings, maxCells) {
   const cells = [];
-  const pattern = /<c\b([^>]*)\br="([A-Z]+\d+)"([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\br="([A-Z]+\d+)"([^>]*)\/>/g;
-  for (const match of xml.matchAll(pattern)) {
-    if (cells.length >= maxCells) break;
-    const attrs = `${match[1] || match[5] || ''}${match[3] || match[7] || ''}`;
-    const ref = match[2] || match[6];
-    const body = match[4] || '';
-    const type = attrs.match(/\bt="([^"]+)"/)?.[1] || '';
-    const formula = body.match(/<f\b[^>]*>([\s\S]*?)<\/f>/)?.[1];
-    const raw = body.match(/<v\b[^>]*>([\s\S]*?)<\/v>/)?.[1] ?? '';
+  if (maxCells <= 0) return cells;
+  for (const {attrs, values} of elementRecords(xml, 'c')) {
+    const ref = attrs.r;
+    if (!ref || !/^[A-Z]+[1-9]\d*$/.test(ref)) continue;
+    const type = attrs.t || '';
+    const raw = values.v ?? '';
     let value;
-    if (type === 's') value = sharedStrings[Number(raw)] ?? raw;
-    else if (type === 'inlineStr') value = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(item => xmlUnescape(item[1])).join('');
-    else if (type === 'b') value = raw === '1';
-    else if (raw !== '' && Number.isFinite(Number(raw))) value = Number(raw);
-    else value = xmlUnescape(raw);
-    cells.push({ ref, value, ...(formula ? { formula:xmlUnescape(formula) } : {}) });
+    if (type === 's') value = /^(0|[1-9]\d*)$/.test(raw) ? sharedStrings[Number(raw)] ?? raw : raw;
+    else if (type === 'inlineStr') value = values.t ?? '';
+    else if (type === 'b') value = raw === '1' ? true : raw === '0' ? false : raw;
+    else if ((!type || type === 'n') && raw.trim() !== '' && Number.isFinite(Number(raw))) value = Number(raw);
+    else value = raw;
+    cells.push({ ref, value, ...(values.f ? { formula:values.f } : {}) });
+    if (cells.length >= maxCells) break;
   }
   return cells;
 }
@@ -100,7 +103,7 @@ export async function readXlsx(filePath, args) {
     const sheet = workbookSheetPath(workbook, rels, optionalString(args.sheet));
     const worksheet = await readFile(path.join(dir,...sheet.relative.split('/')),'utf8');
     let shared = [];
-    try { shared = readSharedStrings(await readFile(path.join(dir,'xl','sharedStrings.xml'),'utf8')); } catch {}
+    try { shared = readSharedStrings(await readFile(path.join(dir,'xl','sharedStrings.xml'),'utf8')); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
     const cells = readWorksheetCells(worksheet, shared, clamp(args.max_cells,5000,1,50_000));
     return { kind:'xlsx', sheet:sheet.name, count:cells.length, cells };
   } finally {
@@ -114,7 +117,7 @@ export async function readDocxDocument(filePath) {
     await extractZip(filePath, dir);
     let xml;
     try {
-      xml = await readFile(path.join(dir, 'word', 'document.xml'), 'utf8');
+      xml = decodeDocxXml(await readFile(path.join(dir, 'word', 'document.xml')));
     } catch (error) {
       if (error?.code === 'ENOENT') {
         throw new Error('This file is not a readable .docx (word/document.xml is missing)');

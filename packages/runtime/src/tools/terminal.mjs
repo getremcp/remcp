@@ -13,6 +13,7 @@ import {
   killSessionTree,
   listProcessSessions,
   markProcessExited,
+  releaseProcessChild,
   readNewOutput,
   readOutputRange,
   totalLines,
@@ -141,23 +142,28 @@ export async function startProcessTool(args, extra = {}) {
     child.stdin.on('error', () => {});
     child.stdin.on('close', () => { session.stdinClosed = true; });
   }
-  child.stdout?.on('data', chunk => appendProcessOutput(session, chunk.toString('utf8')));
-  child.stderr?.on('data', chunk => appendProcessOutput(session, chunk.toString('utf8')));
+  // Each stream needs its own incremental decoder: UTF-8 characters may
+  // span multiple pipe chunks, and stderr must never complete stdout bytes.
+  child.stdout?.setEncoding('utf8').on('data', chunk => appendProcessOutput(session, chunk));
+  child.stderr?.setEncoding('utf8').on('data', chunk => appendProcessOutput(session, chunk));
   // `exit` carries the real status; `close` only follows once every stdio stream is done,
   // which for a backgrounded child can be seconds later.
   child.on('exit', (code, signal) => markProcessExited(session, code, signal));
-  child.on('close', (code, signal) => markProcessExited(session, code, signal));
+  child.on('close', (code, signal) => {
+    markProcessExited(session, code, signal);
+    child.remcpSession = null;
+    releaseProcessChild(session);
+  });
 
   await waitForInitialOutput(session, timeoutMs);
   const headline = session.exited
     ? `Process ${session.pid} finished${session.exitCode === null ? '' : ` with code ${session.exitCode}`}${session.signal ? ` (${session.signal})` : ''}.`
     : `Process ${session.pid} is running.`;
-  const output = session.lines.slice(-200).join('\n');
-  const partial = session.partial;
-  session.cursor = session.droppedLines + session.lines.length;
-  session.cursorColumn = 0;
-  session.lastPartialRead = session.partial || null;
-  session.lastPartialLineIndex = session.partial ? session.cursor : null;
+  // Consume only what is actually returned. A burst can exceed the initial
+  // response limit; the remainder must stay available via read_process_output.
+  const page = readNewOutput(session, 200, 32 * 1024);
+  const partial = session.lastPartialRead ? page.pop() : '';
+  const output = page.join('\n');
   const warning = verdict.note ? String(verdict.note) : '';
   const rendered = [warning, headline, output, partial].filter(Boolean).join('\n');
   const status = describeSession(session);
@@ -201,7 +207,7 @@ export async function readProcessOutputTool(args, extra = {}) {
     // 32K code units keep each structured + text mirror below the 128K
     // truncation boundary, even for multi-byte Unicode lines.
     slice = readNewOutput(session, maxLines, 32 * 1024);
-    session.waitCursor = session.cursor;
+    advanceWaitWatermark(session);
     range = slice.length
       ? `${before + 1}-${before + slice.length} of ${totalLines(session)}`
       : `no new output (${totalLines(session)} lines total)`;
@@ -216,6 +222,34 @@ export async function readProcessOutputTool(args, extra = {}) {
     explicitOffset:hasOffset,
     hasMore:!hasOffset && hasNewOutput(session),
   }, `${header}\n${output}`);
+}
+
+// The wait watermark uses absolute line and character offsets. Recompute the
+// relative index after every append because the bounded ring buffer can evict
+// old lines while a call is waiting.
+function waitOutputLines(session, cursor, column) {
+  const relative = Math.max(0, cursor - session.droppedLines);
+  const lines = session.lines.slice(relative);
+  if (session.partial) lines.push(session.partial);
+  if (lines.length && cursor >= session.droppedLines && column > 0) {
+    lines[0] = lines[0].slice(column);
+    if (!lines[0]) lines.shift();
+  }
+  return lines;
+}
+
+function setWaitWatermark(session, cursor, column) {
+  if (cursor > session.waitCursor || (cursor === session.waitCursor && column > (session.waitCursorColumn || 0))) {
+    session.waitCursor = cursor;
+    session.waitCursorColumn = column;
+  }
+}
+function readCursorColumn(session) {
+  return Math.max(session.cursorColumn || 0,
+    session.lastPartialLineIndex === session.cursor ? (session.lastPartialRead || '').length : 0);
+}
+function advanceWaitWatermark(session) {
+  setWaitWatermark(session, session.cursor, readCursorColumn(session));
 }
 
 function compileWaiter(pattern) {
@@ -236,31 +270,37 @@ export async function waitForProcessOutputTool(args, extra = {}) {
   const matcher = compileWaiter(pattern);
   const timeoutMs = clampInteger(args.timeout_ms, 10000, 0, 120000);
   const waitCursor = Number.isInteger(session.waitCursor) ? session.waitCursor : session.cursor;
-  const cursorStart = Math.max(0, waitCursor - session.droppedLines);
-  // Output already retained before the call still counts once, even when start_process
-  // displayed it and advanced the ordinary read cursor. A separate wait watermark keeps
-  // retries from replaying the same historical match forever.
-  let slice = session.lines.slice(cursorStart);
+  const waitColumn = session.waitCursorColumn || 0;
+  let slice = waitOutputLines(session, waitCursor, waitColumn);
   const bufferedMatch = waiterMatches(slice, matcher);
-  const deadline = Date.now() + timeoutMs;
-  if (!bufferedMatch) {
-    while (!waiterMatches(session.lines.slice(cursorStart), matcher) && Date.now() < deadline && !session.exited) {
-      throwIfAborted(extra.signal);
-      await waitForProcessActivity(session, Math.min(250, Math.max(20, deadline - Date.now())));
-    }
-    slice = session.lines.slice(cursorStart);
+  const deadline = performance.now() + timeoutMs;
+  let matched = bufferedMatch;
+  while (!matched && !session.exited && performance.now() < deadline) {
+    throwIfAborted(extra.signal);
+    await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
+    throwIfAborted(extra.signal);
+    slice = waitOutputLines(session, waitCursor, waitColumn);
+    matched = waiterMatches(slice, matcher);
   }
-  const matched = waiterMatches(slice, matcher);
-  session.cursor = session.droppedLines + session.lines.length;
-  session.cursorColumn = 0;
-  session.waitCursor = session.cursor;
-  session.lastPartialRead = session.partial || null;
-  session.lastPartialLineIndex = session.partial ? session.cursor : null;
+  throwIfAborted(extra.signal);
+  const fullOutput = slice.join('\n');
+  const output = truncate(fullOutput, 64 * 1024);
+  const end = session.droppedLines + session.lines.length;
+  // Wait matching and ordinary reading have separate watermarks. Never
+  // consume unread output that was omitted by this response or an earlier wait.
+  const coversReadCursor = waitCursor < session.cursor ||
+    (waitCursor === session.cursor && waitColumn <= readCursorColumn(session));
+  if (output === fullOutput && (coversReadCursor || session.cursor < session.droppedLines)) {
+    session.cursor = end;
+    session.cursorColumn = 0;
+    session.lastPartialRead = session.partial || null;
+    session.lastPartialLineIndex = session.partial ? end : null;
+  }
+  setWaitWatermark(session, end, session.partial.length);
   const status = describeSession(session);
   const headline = matched
     ? `pid ${pid} ${status.status} · pattern matched${bufferedMatch ? ' (already buffered)' : ''}`
     : `pid ${pid} ${status.status} · pattern not matched within ${timeoutMs}ms`;
-  const output = slice.join('\n');
   return terminalStructured({
     ...status,
     pattern,
@@ -268,7 +308,7 @@ export async function waitForProcessOutputTool(args, extra = {}) {
     bufferedMatch,
     timeoutMs,
     output,
-  }, [headline, output].filter(Boolean).join('\n'));
+  }, [headline, output, output !== fullOutput ? 'Unread output remains available via read_process_output.' : ''].filter(Boolean).join('\n'));
 }
 
 export async function interactWithProcessTool(args, extra = {}) {
@@ -280,12 +320,8 @@ export async function interactWithProcessTool(args, extra = {}) {
    assertAllowedCommand(input);
    const timeoutMs = clampInteger(args.timeout_ms, 1000, 0, 120000);
 
-  session.cursor = session.droppedLines + session.lines.length;
-  session.cursorColumn = 0;
-  session.waitCursor = session.cursor;
-  session.lastPartialRead = null;
-  session.lastPartialLineIndex = null;
   throwIfAborted(extra.signal);
+  const initialCursor = session.droppedLines + session.lines.length;
   const stdin = session.child?.stdin;
   if (!stdin || stdin.destroyed || session.stdinClosed) {
     fail(`Process ${pid} no longer accepts input`);
@@ -297,13 +333,21 @@ export async function interactWithProcessTool(args, extra = {}) {
     session.stdinClosed = true;
     fail(`Could not write to process ${pid}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const deadline = Date.now() + timeoutMs;
-  while (!hasNewOutput(session) && !session.exited && Date.now() < deadline) {
+  // Only commit the response boundary after stdin accepted the write.
+  session.cursor = initialCursor;
+  session.cursorColumn = 0;
+  session.waitCursor = initialCursor;
+  session.waitCursorColumn = 0;
+  session.lastPartialRead = null;
+  session.lastPartialLineIndex = null;
+  const deadline = performance.now() + timeoutMs;
+  while (!hasNewOutput(session) && !session.exited && performance.now() < deadline) {
     throwIfAborted(extra.signal);
-    await waitForProcessActivity(session, Math.min(200, Math.max(20, deadline - Date.now())));
+    await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
   }
-  const slice = readNewOutput(session);
-  session.waitCursor = session.cursor;
+  throwIfAborted(extra.signal);
+  const slice = readNewOutput(session, 200, 32 * 1024);
+  advanceWaitWatermark(session);
   const status = describeSession(session);
   const output = slice.join('\n');
   return terminalStructured({

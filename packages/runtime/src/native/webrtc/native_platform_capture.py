@@ -4,11 +4,13 @@ FFmpeg/PyAV is loaded inside the isolated stdio worker. No OS permission
 bypass, external capture process, camera, microphone or user-selected input.
 The single user-approved desktop is the only permitted native media source.
 """
+import asyncio
 import ctypes
 import sys
 
 from aiortc import VideoStreamTrack
-from video_profiles import video_profile
+from aiortc.mediastreams import MediaStreamError
+from video_profiles import video_profile, prepare_screen_frame, ScreenQoS
 
 
 def native_source_allowed(source, platform=None):
@@ -108,7 +110,10 @@ class PermissionGuardedDesktopTrack(VideoStreamTrack):
         self.source_track = source_track
         self.platform = platform
         self.permission_check = permission_check
-        self.max_width, self.max_height, _fps = video_profile(profile)
+        self.max_width, self.max_height, fps = video_profile(profile)
+        self.qos = ScreenQoS(fps, self.max_width, self.max_height)
+        from av.video.reformatter import VideoReformatter
+        self.reformatter = VideoReformatter()
 
     def require_permission(self):
         try:
@@ -120,16 +125,52 @@ class PermissionGuardedDesktopTrack(VideoStreamTrack):
             raise PermissionError("native_screen_permission_revoked")
 
     async def recv(self):
+        if self.readyState != "live":
+            raise MediaStreamError
+        await self.qos.pace()
+        if self.readyState != "live":
+            raise MediaStreamError
         self.require_permission()
         frame = await self.source_track.recv()
         self.require_permission()
-        return bound_video_frame(frame, self.max_width, self.max_height)
+        width, height, _fps = self.qos.budget
+        result = await asyncio.to_thread(prepare_screen_frame, frame, width,
+                                         height, self.reformatter)
+        if self.readyState != "live":
+            raise MediaStreamError
+        self.require_permission()
+        return result
 
     def stop(self):
         super().stop()
         if self.source_track is not None:
             source, self.source_track = self.source_track, None
             source.stop()
+
+
+class LatestNativeFrameQueue(asyncio.Queue):
+    """Bound aiortc 1.15's real-time raw-frame queue to a single frame.
+
+    Unlike a blocking bounded queue, the producer never accumulates blocked
+    put() coroutines. EOF supersedes every frame and cannot be overwritten.
+    This adapter is used only before MediaPlayer starts its capture thread.
+    """
+    def __init__(self):
+        super().__init__(maxsize=1)
+        self.ended = False
+
+    def put_nowait(self, item):
+        if self.ended:
+            return
+        if self.full():
+            super().get_nowait()
+            self.task_done()
+        if item is None:
+            self.ended = True
+        super().put_nowait(item)
+
+    async def put(self, item):
+        self.put_nowait(item)
 
 
 class NativeDesktopCapture:
@@ -172,6 +213,12 @@ class NativeDesktopCapture:
                 raise RuntimeError("native_audio_track_forbidden")
             if real_media_player:
                 from aiortc.contrib.media import MediaRelay
+                # Pinned aiortc's raw queue is otherwise unbounded, even
+                # behind an unbuffered relay. Fail closed if its contract
+                # changes instead of silently reintroducing a frame backlog.
+                if type(getattr(raw_track, "_queue", None)) is not asyncio.Queue or not raw_track._queue.empty():
+                    raise RuntimeError("native_capture_queue_contract_changed")
+                raw_track._queue = LatestNativeFrameQueue()
                 self.relay = MediaRelay()
                 self.track = PermissionGuardedDesktopTrack(
                     self.relay.subscribe(raw_track, buffered=False), target,

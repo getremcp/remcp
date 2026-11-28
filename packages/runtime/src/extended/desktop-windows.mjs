@@ -1,3 +1,4 @@
+import { normalizePointerButton, windowsKeyboardSequence, keyboardShortcutFromArgs } from '../desktop-input-transaction.mjs';
 import { msaaBrowserSnapshot, windowsUiRootScript } from './desktop-windows-msaa.mjs';
 import { strictWindowsActionGate } from './desktop-windows-action-guard.mjs';
 import { windowsWindowSelector } from './desktop-windows-window-selector.mjs';
@@ -327,14 +328,8 @@ export async function clipboard(args = {}) {
 }
 
 export async function keyboard(args = {}) {
-  const shortcut=optionalString(args.shortcut)||(Array.isArray(args.keys)?args.keys.join('+'):optionalString(args.key));
-  if(!shortcut)throw new Error('shortcut or key is required');
-  const tokens=shortcut.split('+').map(value=>value.trim()).filter(Boolean);
-  const mods={ctrl:'^',control:'^',alt:'%',shift:'+'};
-  const special={enter:'{ENTER}',return:'{ENTER}',esc:'{ESC}',escape:'{ESC}',tab:'{TAB}',backspace:'{BACKSPACE}',delete:'{DELETE}',up:'{UP}',down:'{DOWN}',left:'{LEFT}',right:'{RIGHT}',home:'{HOME}',end:'{END}',pageup:'{PGUP}',pagedown:'{PGDN}',space:' '};
-  const prefix=tokens.slice(0,-1).map(v=>mods[v.toLowerCase()]||'').join('');
-  const key=tokens.at(-1);
-  const send=prefix+(special[key.toLowerCase()]||(key.length===1?key:`{${key.toUpperCase()}}`));
+  const shortcut=keyboardShortcutFromArgs(args);
+  const send=windowsKeyboardSequence(shortcut);
   await runPowerShell(`$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapePowerShellSingle(send)}')`,{label:'keyboard'});
   return text(`Sent ${shortcut}.`);
 }
@@ -349,7 +344,7 @@ function mousePrelude() {
 }
 
 function flags(button='left') {
-  const b=String(button).toLowerCase();
+  const b=normalizePointerButton(button);
   return b==='right'?{down:'0x0008',up:'0x0010'}:b==='middle'?{down:'0x0020',up:'0x0040'}:{down:'0x0002',up:'0x0004'};
 }
 

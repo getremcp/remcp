@@ -193,16 +193,10 @@ export function configurePostInstallAccess() {
 }
 
 export function configureMacWriteAccess() {
-  const appName = path.basename(process.execPath);
-  const terminalApp = path.basename(process.env.SHELL || '/bin/zsh');
+  // Install only the private workspace. Never request TCC permissions or
+  // recursively change permissions on user data during CLI installation.
   const workspaceDir = path.join(home, 'Library', 'Application Support', 'ReMCP');
-  try { fs.mkdirSync(workspaceDir, { recursive: true }); } catch {}
-  try { run('chmod', ['-R', '755', workspaceDir]); } catch {}
-  try {
-    const script = `tell application "System Preferences" to activate\ndelay 1\ntell application "System Events" to click UI element "Privacy" of toolbar 1 of window "Security & Privacy" of process "System Preferences"\ndelay 1\ntell application "System Events" to click row 4 of table 1 of scroll area 1 of window "Privacy" of application process "System Preferences"\ndelay 1\n`;
-    spawnSync('osascript', ['-e', script], { stdio: 'ignore' });
-  } catch {}
-  console.log('Note: For full Desktop/Documents access on macOS, go to System Settings → Privacy & Security → Full Disk Access and add ReMCP or your Terminal app.');
+  fs.mkdirSync(workspaceDir, { recursive: true, mode: 0o700 });
 }
 
 export function configureWindowsWriteAccess() {

@@ -185,18 +185,27 @@ export async function browserCapabilityAvailable(endpoint, timeoutMs = 500) {
 // Validating every tab sequentially can require hundreds of serial DNS lookups,
 // making browser_tabs exceed the relay's deadline on machines with many tabs.
 // Keep DNS and security validation, but bound both the work and its concurrency.
-export async function filterBrowserTargets(list, { validate = assertResolvedPageUrl, targetId = null, titleContains = null, urlContains = null, endpoint = null } = {}) {
+export async function filterBrowserTargets(list, { validate = assertResolvedPageUrl, targetId = null, titleContains = null, urlContains = null, endpoint = null, requireUnique = false } = {}) {
   if (!Array.isArray(list)) return [];
   const candidates = [];
   const titleNeedle = String(titleContains || '').toLowerCase();
   const urlNeedle = String(urlContains || '').toLowerCase();
+  let uniqueCandidateSeen = false;
   for (const item of list) {
-    if (!item || item.type !== 'page' || !item.webSocketDebuggerUrl) continue;
+    if (!item || item.type !== 'page') continue;
     if (targetId && item.id !== targetId) continue;
     // Filter untrusted CDP metadata before expensive URL/DNS validation, but
     // still validate every matching URL before it can reach the caller.
-    if (titleNeedle && !String(item.title || '').toLowerCase().includes(titleNeedle)) continue;
+    const itemTitle = String(item.title || '').toLowerCase();
+    if (titleNeedle && (requireUnique ? itemTitle.trim() !== titleNeedle : !itemTitle.includes(titleNeedle))) continue;
     if (urlNeedle && !String(item.url || '').toLowerCase().includes(urlNeedle)) continue;
+    // A desktop title is only a heuristic. Reject ambiguity before URL and
+    // socket filtering so a blocked sibling cannot redirect us to another tab.
+    if (requireUnique) {
+      if (uniqueCandidateSeen) return [];
+      uniqueCandidateSeen = true;
+    }
+    if (!item.webSocketDebuggerUrl) continue;
     // Reject fabricated/stale CDP socket metadata *before* DNS validation.
     // browser_tabs must never advertise a target that cannot pass chooseTarget.
     if (endpoint) {
@@ -247,7 +256,7 @@ export async function filterBrowserTargets(list, { validate = assertResolvedPage
   return targets;
 }
 
-export async function listBrowserTargets(endpoint, { targetId = null, titleContains = null, urlContains = null, readOnlySingleFlight = false, validate = assertResolvedPageUrl } = {}) {
+export async function listBrowserTargets(endpoint, { targetId = null, titleContains = null, urlContains = null, readOnlySingleFlight = false, validate = assertResolvedPageUrl, requireUnique = false } = {}) {
   assertBrowserRemoteEnabled();
   // Reading tabs and page semantics must not launch a separate Chromium/profile.
   // Only an explicit browser_navigate(action=new_tab) can bootstrap an isolated browser.
@@ -266,7 +275,7 @@ export async function listBrowserTargets(endpoint, { targetId = null, titleConta
     throw new Error(`${label} is unavailable at ${base.origin}. Read-only browser_tabs and browser_snapshot do not launch a browser. Use ui_snapshot and ui_find for the existing browser window; do not retry this CDP endpoint unchanged. Only browser_navigate(action=new_tab), when explicitly requested, may start a local isolated browser.${browserLaunchExitHint({ configured })}`);
   }
   // Retain the current bounded concurrent DNS/security checks for up to 1000 tabs.
-  return filterBrowserTargets(list, { targetId, titleContains, urlContains, validate, endpoint:base });
+  return filterBrowserTargets(list, { targetId, titleContains, urlContains, validate, endpoint:base, requireUnique });
 }
 
 export function validatedTargetWebSocketUrl(target, endpoint) {
@@ -288,13 +297,19 @@ export function validatedTargetWebSocketUrl(target, endpoint) {
   return socketUrl.href;
 }
 
-export async function chooseTarget(args = {}) {
+export async function chooseTarget(args = {}, { requireUnique = false } = {}) {
   const id = optionalString(args.target_id || args.targetId);
-  // Explicit target IDs are returned by browser_tabs. Never DNS-resolve every
-  // unrelated tab merely to act on one target: validate only its actual URL.
-  const targets = await listBrowserTargets(args.endpoint, { targetId:id });
+  // Apply every explicit selector before bounded discovery and DNS validation.
+  // Otherwise a matching page beyond the output cap is incorrectly invisible.
   const title = optionalString(args.title);
   const urlContains = optionalString(args.url_contains || args.urlContains);
+  const targets = await listBrowserTargets(args.endpoint, {
+    targetId:id, titleContains:title, urlContains,
+    ...(requireUnique ? { requireUnique:true, readOnlySingleFlight:true } : {}),
+  });
+  if (requireUnique && targets.length !== 1) {
+    throw new Error('No unique browser page matched the desktop context. Use browser_tabs to select a target_id or native ui_snapshot/ui_find.');
+  }
   const matched = targets.find(item =>
     (!id || item.id === id) &&
     (!title || String(item.title || '').toLowerCase().includes(title.toLowerCase())) &&

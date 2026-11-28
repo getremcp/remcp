@@ -1,8 +1,8 @@
+import { normalizePointerButton, macKeyboardPlan, keyboardShortcutFromArgs } from '../desktop-input-transaction.mjs';
 import { macWindowTargets, MAC_WINDOW_TARGET_TTL_MS, rememberMacWindowTarget, macWindowId, normalizeMacWindowTarget } from './desktop-macos-windows.mjs';
 export { macWindowId, normalizeMacWindowTarget };
 import path from 'node:path';
 import { MAC_AX_FOREGROUND_SOURCE, MAC_AX_READBACK_SOURCE, MAC_AX_ACTION_HELPERS_SOURCE } from './desktop-macos-ax-guards.mjs';
-
 import { image, multi, text } from '../util.mjs';
 import {
   clamp,
@@ -396,14 +396,9 @@ export async function clipboard(args = {}) {
 }
 
 export async function keyboard(args = {}) {
-  const shortcut=optionalString(args.shortcut)||(Array.isArray(args.keys)?args.keys.join('+'):optionalString(args.key));
-  if(!shortcut)throw new Error('shortcut or key is required');
-  const tokens=shortcut.split('+').map(value=>value.trim()).filter(Boolean);
-  const key=tokens.at(-1);
-  const modifiers={ctrl:'control down',control:'control down',alt:'option down',option:'option down',shift:'shift down',cmd:'command down',command:'command down',meta:'command down',super:'command down'};
-  const mods=tokens.slice(0,-1).map(value=>modifiers[value.toLowerCase()]).filter(Boolean);
-  const codes={enter:36,return:36,esc:53,escape:53,tab:48,backspace:51,delete:117,up:126,down:125,left:123,right:124,home:115,end:119,pageup:116,pagedown:121,space:49};
-  const op=Number.isInteger(codes[key.toLowerCase()])?`key code ${codes[key.toLowerCase()]}`:`keystroke "${escapeAppleScript(key)}"`;
+  const shortcut=keyboardShortcutFromArgs(args);
+  const {code,key,mods}=macKeyboardPlan(shortcut);
+  const op=Number.isInteger(code)?'key code '+code:'keystroke "'+escapeAppleScript(key)+'"';
   await runOsa(`tell application "System Events" to ${op}${mods.length?` using {${mods.join(',')}}`:''}`,{label:'keyboard'});
   return text(`Sent ${shortcut}.`);
 }
@@ -413,7 +408,7 @@ export async function typeTextKeys(value) {
 }
 
 function mouseInfo(button='left') {
-  const b=String(button).toLowerCase();
+  const b=normalizePointerButton(button);
   if(b==='right')return {button:'$.kCGMouseButtonRight',down:'$.kCGEventRightMouseDown',up:'$.kCGEventRightMouseUp',drag:'$.kCGEventRightMouseDragged'};
   if(b==='middle')return {button:'$.kCGMouseButtonCenter',down:'$.kCGEventOtherMouseDown',up:'$.kCGEventOtherMouseUp',drag:'$.kCGEventOtherMouseDragged'};
   return {button:'$.kCGMouseButtonLeft',down:'$.kCGEventLeftMouseDown',up:'$.kCGEventLeftMouseUp',drag:'$.kCGEventLeftMouseDragged'};

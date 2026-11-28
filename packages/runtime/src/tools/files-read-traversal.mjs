@@ -6,7 +6,8 @@ import { constants, createReadStream } from 'node:fs';
 import { access, chmod, chown, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { liveConfig, runtimeConfig } from '../config.mjs';
-import { documentKind, readDocxText, readPdfText } from '../documents.mjs';
+import { documentKind } from '../documents.mjs';
+import { extractDocumentText } from '../document-text-task.mjs';
 import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
 import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
@@ -15,17 +16,20 @@ import { countEvent, recordEvent } from '../telemetry.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
 
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, detectEol, openDirectoryPath, openEntryAtPath, openRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, assertSnapshotEof, detectEol, openDirectoryPath, openEntryAtPath, openReadRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
 
-export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null } = {}) {
+export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null, acceptPath = null } = {}) {
+  throwIfCancelled(signal);
   const found = [];
   const denied = [];
   const skipName = name => skip.some(entry => (entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : name === entry));
   const visitDirectory = async (directory, logicalBase) => {
+    throwIfCancelled(signal);
     let entries;
     try {
       entries = await readdir(directory.anchor, { withFileTypes: true });
     } catch {
+      throwIfCancelled(signal);
       denied.push(logicalBase);
       return;
     }
@@ -43,24 +47,30 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
           if (!info.isDirectory()) fail('Filesystem path component is not a directory');
           await visitDirectory(child, childLogical);
         } catch {
+          throwIfCancelled(signal);
           denied.push(childLogical);
         } finally {
           if (child) await child.close().catch(() => {});
         }
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && (!acceptPath || acceptPath(childLogical))) {
         let opened;
         try {
           opened = await openEntryAtPath(childAnchor, READ_NOFOLLOW_NONBLOCK);
           const info = await opened.handle.stat();
-          if (info.isFile() && (!acceptFile || await acceptFile(childLogical, info))) found.push(childLogical);
+          const accepted = info.isFile() && (!acceptFile || await acceptFile(childLogical, info));
+          throwIfCancelled(signal);
+          if (accepted) found.push(childLogical);
         } catch {
+          throwIfCancelled(signal);
           denied.push(childLogical);
         } finally {
           if (opened) await opened.close().catch(() => {});
         }
       }
+      throwIfCancelled(signal);
       if (found.length >= maxFiles) return;
     }
+    throwIfCancelled(signal);
   };
   let directory;
   try {
@@ -73,9 +83,12 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
     try {
       opened = await openEntryAtPath(root, READ_NOFOLLOW_NONBLOCK);
       const info = await opened.handle.stat();
-      if (info.isFile()) found.push(root);
-      else denied.push(root);
+      if (info.isFile()) {
+        if ((!acceptPath || acceptPath(root)) && (!acceptFile || await acceptFile(root, info))) found.push(root);
+      } else denied.push(root);
+      throwIfCancelled(signal);
     } catch {
+      throwIfCancelled(signal);
       denied.push(root);
     } finally {
       if (opened) await opened.close().catch(() => {});
@@ -83,6 +96,7 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
   } finally {
     if (directory) await directory.close().catch(() => {});
   }
+  throwIfCancelled(signal);
   return { files: found, denied };
 }
 
@@ -96,9 +110,9 @@ export async function confineAll(paths) {
   return safe;
 }
 
-export async function readTextFile(absolute) {
+export async function readTextFile(absolute, options = {}) {
   let opened;
-  try { opened = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES); }
+  try { opened = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, options); }
   catch (error) {
     if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
     throw error;
@@ -111,13 +125,15 @@ export async function readTextFile(absolute) {
   return { info, content: decoded.text, encoding: decoded.encoding, eol: detectEol(decoded.text) };
 }
 
-export async function readFileTool(args) {
+export async function readFileTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
   // Documents first: a .docx or .pdf is not text, and the binary guard below would refuse it.
   const kind = documentKind(absolute);
   if (kind) {
-    const { buffer } = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES);
-    const extracted = kind === 'docx' ? readDocxText(buffer) : readPdfText(buffer);
+    const { buffer } = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, { signal: extra.signal });
+    throwIfCancelled(extra.signal);
+    const extracted = await extractDocumentText(kind, buffer, { signal: extra.signal });
+    throwIfCancelled(extra.signal);
     const documentLines = splitLines(extracted);
     const offset = Number.isFinite(Number(args.offset)) ? Math.trunc(Number(args.offset)) : 0;
     const length = clampInteger(args.length, liveConfig('maxReadLines'), 1, 10000);
@@ -129,7 +145,8 @@ export async function readFileTool(args) {
     return text(`${header}
 ${page.slice.join('\n')}`);
   }
-  const { content, encoding, eol } = await readTextFile(absolute);
+  const { content, encoding, eol } = await readTextFile(absolute, { signal: extra.signal });
+  throwIfCancelled(extra.signal);
   const lines = splitLines(content);
   const offset = Number.isFinite(Number(args.offset)) ? Math.trunc(Number(args.offset)) : 0;
   const length = clampInteger(args.length, liveConfig('maxReadLines'), 1, 10000);
@@ -162,7 +179,7 @@ export async function readMultipleFilesTool(args, extra = {}) {
         continue;
       }
       try {
-        const { content } = await readTextFile(absolute);
+        const { content } = await readTextFile(absolute, { signal: extra.signal });
         const lines = splitLines(content);
         const limit = liveConfig('maxReadLines');
         const slice = lines.slice(0, limit);
@@ -173,18 +190,21 @@ export async function readMultipleFilesTool(args, extra = {}) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, args.paths.length) }, worker));
+  const results = await Promise.allSettled(Array.from({ length: Math.min(4, args.paths.length) }, worker));
+  throwIfCancelled(extra.signal);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
   return text(sections.join('\n\n'));
 }
 
-export async function readImageTool(args) {
+export async function readImageTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
   let opened;
-  try { opened = await readRegularBuffer(absolute, MAX_IMAGE_BYTES); }
+  try { opened = await readRegularBuffer(absolute, MAX_IMAGE_BYTES, { signal: extra.signal }); }
   catch (error) {
     if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
     throw error;
   }
+  throwIfCancelled(extra.signal);
   const { info, buffer } = opened;
   const mimeType = IMAGE_TYPES.get(path.extname(absolute).toLowerCase());
   if (!mimeType) fail(`${displayPath(absolute)} is not a supported image type (${[...IMAGE_TYPES.keys()].join(', ')})`);
@@ -199,10 +219,10 @@ export async function readImageTool(args) {
   ]);
 }
 
-export async function hashFileTool(args) {
+export async function hashFileTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
   let opened;
-  try { opened = await openRegularFile(absolute); }
+  try { opened = await openReadRegularFile(absolute); }
   catch (error) {
     if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
     throw error;
@@ -212,7 +232,25 @@ export async function hashFileTool(args) {
   if (!['sha256', 'sha1', 'md5'].includes(algorithm)) { await opened.close(); fail('algorithm must be sha256, sha1, or md5'); }
   const hash = createHash(algorithm);
   try {
-    await pipeline(createReadStream(absolute, { fd: handle.fd, autoClose: false }), hash);
+    if (!Number.isSafeInteger(info.size) || info.size < 0) fail('Invalid file size for hashing');
+    const buffer = Buffer.alloc(Math.min(info.size, 256 * 1024));
+    let offset = 0;
+    while (offset < info.size) {
+      throwIfCancelled(extra.signal);
+      const length = Math.min(buffer.length, info.size - offset);
+      const { bytesRead } = await handle.read(buffer, 0, length, offset);
+      if (!Number.isSafeInteger(bytesRead) || bytesRead <= 0 || bytesRead > length)
+        fail('File changed or ended during hashing');
+      hash.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+    throwIfCancelled(extra.signal);
+    await assertSnapshotEof(handle, info.size);
+    throwIfCancelled(extra.signal);
+    const after = await handle.stat();
+    throwIfCancelled(extra.signal);
+    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
+      fail('File changed during hashing');
     return text(`${algorithm} ${hash.digest('hex')}  ${displayPath(absolute)} (${info.size} bytes)`);
   } finally {
     await opened.close();
@@ -229,50 +267,78 @@ export async function openListEntry(base, name) {
   }
 }
 
-export async function listEntry(directory, depth, maxDepth, prefix, pattern, displayBase) {
+const LIST_TRUNCATED = '… directory listing truncated; narrow the pattern or path';
+function listBudget(header, signal) {
+  const rows = [];
+  let bytes = Buffer.byteLength(JSON.stringify(header), 'utf8');
+  const reserve = Buffer.byteLength(JSON.stringify('\n' + LIST_TRUNCATED), 'utf8') - 2;
+  const state = {
+    rows, signal, full:false,
+    add(row) {
+      const cost = Buffer.byteLength(JSON.stringify('\n' + row), 'utf8') - 2;
+      if (bytes + cost + reserve > liveConfig('maxOutputBytes')) {
+        state.full = true;
+        return false;
+      }
+      bytes += cost;
+      rows.push(row);
+      return true;
+    },
+  };
+  return state;
+}
+
+export async function listEntry(directory, depth, maxDepth, prefix, pattern, displayBase, state) {
+  throwIfCancelled(state.signal);
   let entries;
   try {
     entries = await readdir(directory.anchor, { withFileTypes: true });
   } catch (error) {
-    return [`${prefix}[DENIED] ${path.basename(displayBase)} (${error instanceof Error ? error.code || error.message : 'unreadable'})`];
+    throwIfCancelled(state.signal);
+    state.add(`${prefix}[DENIED] ${path.basename(displayBase)} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
+    return;
   }
   entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
-  const rows = [];
   for (const entry of entries) {
+    throwIfCancelled(state.signal);
+    if (state.full) break;
     const childDisplay = path.join(displayBase, entry.name);
     if (entry.isDirectory()) {
-      rows.push(`${prefix}[DIR] ${entry.name}`);
-      if (depth >= maxDepth) continue;
+      state.add(`${prefix}[DIR] ${entry.name}`);
+      if (state.full || depth >= maxDepth) continue;
       let child;
       try {
         child = await openDirectoryPath(path.join(directory.anchor, entry.name));
         const childInfo = await child.handle.stat();
         if (!childInfo.isDirectory()) fail('Filesystem path component is not a directory');
-        rows.push(...await listEntry(child, depth + 1, maxDepth, `${prefix}  `.replace(/ {2}$/, '') + '  ', pattern, childDisplay));
+        await listEntry(child, depth + 1, maxDepth, prefix + '  ', pattern, childDisplay, state);
       } catch (error) {
-        rows.push(`${prefix}  [DENIED] ${entry.name} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
+        throwIfCancelled(state.signal);
+        state.add(`${prefix}  [DENIED] ${entry.name} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
       } finally {
         if (child) await child.close().catch(() => {});
       }
     } else if (entry.isSymbolicLink()) {
-      rows.push(`${prefix}[LINK] ${entry.name}`);
+      state.add(`${prefix}[LINK] ${entry.name}`);
     } else {
       if (pattern && !pattern.test(entry.name)) continue;
       let opened;
       try {
         opened = await openListEntry(directory.anchor, entry.name);
-        rows.push(`${prefix}[${opened.info.isFile() ? 'FILE' : 'SPECIAL'}] ${entry.name}${opened.info.isFile() ? ` (${opened.info.size} bytes)` : ''}`);
+        state.add(`${prefix}[${opened.info.isFile() ? 'FILE' : 'SPECIAL'}] ${entry.name}${opened.info.isFile() ? ` (${opened.info.size} bytes)` : ''}`);
       } catch (error) {
-        rows.push(`${prefix}[DENIED] ${entry.name} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
+        throwIfCancelled(state.signal);
+        state.add(`${prefix}[DENIED] ${entry.name} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
       } finally {
         if (opened) await opened.close().catch(() => {});
       }
     }
   }
-  return rows;
+  throwIfCancelled(state.signal);
 }
 
-export async function listDirectoryTool(args) {
+export async function listDirectoryTool(args, extra = {}) {
+  throwIfCancelled(extra.signal);
   const absolute = await resolveSafePath(args.path);
   const depth = clampInteger(args.depth, 1, 1, 5);
   const pattern = typeof args.pattern === 'string' && args.pattern.trim() ? globToRegExp(args.pattern.trim()) : null;
@@ -281,8 +347,11 @@ export async function listDirectoryTool(args) {
     directory = await openDirectoryPath(absolute);
     const info = await directory.handle.stat();
     if (!info.isDirectory()) fail(`${displayPath(absolute)} is not a directory`);
-    const rows = await listEntry(directory, 1, depth, '', pattern, absolute);
-    return text(`${displayPath(absolute)}${pattern ? ` · matching ${args.pattern}` : ''}\n${rows.join('\n') || '(empty)'}`);
+    const header = displayPath(absolute) + (pattern ? ' · matching ' + args.pattern : '');
+    const state = listBudget(header, extra.signal);
+    await listEntry(directory, 1, depth, '', pattern, absolute, state);
+    if (state.full) state.rows.push(LIST_TRUNCATED);
+    return text(header + '\n' + (state.rows.join('\n') || '(empty)'));
   } catch (error) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') fail(`Path not found: ${displayPath(absolute)}`);
     throw error;
@@ -290,6 +359,7 @@ export async function listDirectoryTool(args) {
     if (directory) await directory.close().catch(() => {});
   }
 }
+
 
 export async function openPathForInfo(absolute) {
   let directory;

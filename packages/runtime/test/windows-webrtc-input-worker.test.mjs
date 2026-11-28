@@ -70,4 +70,3 @@ test('fast text and keyboard use native SendInput and preserve the clipboard',()
  assert.equal(worker.supports({kind:'text',text:'Привет'}),true);
  assert.equal(worker.supports({kind:'text',text:'a\nb'}),false,'multiline paste retains the existing paste path');
 });
-

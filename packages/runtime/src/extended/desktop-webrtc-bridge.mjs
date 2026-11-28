@@ -3,6 +3,7 @@ import {createWebRtcSessionControl} from './desktop-webrtc-control.mjs';
 // Optional owner-installed media: device RPC -> isolated aiortc worker over
 // private stdio. Native capture still requires the operating system permission.
 import {spawn} from 'node:child_process';
+import {StringDecoder} from 'node:string_decoder';
 import {existsSync,lstatSync} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,7 +16,7 @@ import {readWindowsPrivateTurn} from './webrtc-windows-private-turn.mjs';
 
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_SDP=60_000, MAX_LINE=70_000;
-const MAX_IDLE_MS=45_000, MAX_OFFER_MS=64_000, MAX_AGE_MS=600_000;
+const MAX_IDLE_MS=45_000, MAX_OFFER_MS=64_000;
 const NATIVE_SOURCE={linux:'portal',darwin:'avfoundation',win32:'gdigrab'};
 const LINUX_TEST_SOURCES=new Set(['synthetic','gst-test']);
 function workerSource(env,platform){
@@ -58,7 +59,8 @@ export function webRtcWorkerAvailable(env=process.env,platform=process.platform)
 
 export function createDesktopWebRtcBridge({
   env=process.env,platform=process.platform,spawnChild=spawn,
-  now=Date.now,setIntervalFn=setInterval,clearIntervalFn=clearInterval,
+  now=Date.now,elapsedNow=now===Date.now?()=>performance.now():now,
+  setIntervalFn=setInterval,clearIntervalFn=clearInterval,
   workerAvailable=webRtcWorkerAvailable,
   killProcessTree=windowsKillWorkerTree,
   privateTurnReader=readWindowsPrivateTurn,
@@ -73,8 +75,8 @@ export function createDesktopWebRtcBridge({
      terminationEscalationMs<100||terminationEscalationMs>10_000)
     throw new RangeError('Invalid WebRTC native Stop exit deadline');
   let child=null, current=null, active=false, started=0, seen=0;
-  let stdout='', sequence=0, clock=null, pendingExit=null;
-  let lastExitedSession=null,inputEnabled=false,inputStopping=false,inputEpoch='',stopRequest=null;
+  let stdout='', sequence=0, clock=null, pendingExit=null,offerGeneration=0;
+  let lastExitedSession=null,inputEnabled=false,inputStopping=false,inputEpoch='',stopRequest=null,controlPeer=null;
   const waits=new Map();
 
   function rejectWaits(){
@@ -92,7 +94,7 @@ export function createDesktopWebRtcBridge({
     if(clock){clearIntervalFn(clock);clock=null;}
     const target=child,session=current;
     const frozenTree=platform==='win32'&&Boolean(env.REMCP_WEBRTC_FROZEN_WORKER);
-    child=null;current=null;active=false;inputEnabled=false;stdout='';
+    child=null;current=null;active=false;inputEnabled=false;controlPeer=null;stdout='';
     rejectWaits();
     if(target)void control.retire().catch(()=>{});
     if(!target)return pendingExit?.promise??Promise.resolve(false);
@@ -151,11 +153,15 @@ export function createDesktopWebRtcBridge({
     return exited;
   }
   function receive(chunk){
-    stdout+=chunk.toString('utf8');
-    if(Buffer.byteLength(stdout)>MAX_LINE*2)return shutdown();
-    for(let index; (index=stdout.indexOf('\n'))!==-1;){
-      const line=stdout.slice(0,index);stdout=stdout.slice(index+1);
-      if(Buffer.byteLength(line)>MAX_LINE)return shutdown();
+    let start=0;
+    while(start<chunk.length){
+      const index=chunk.indexOf('\n',start);
+      const end=index<0?chunk.length:index;
+      const part=chunk.slice(start,end);
+      if(Buffer.byteLength(stdout)+Buffer.byteLength(part)>MAX_LINE)return shutdown();
+      stdout+=part;
+      if(index<0)return;
+      const line=stdout;stdout='';start=index+1;
       let message;
       try{message=JSON.parse(line);}catch{return shutdown();}
       const entry=waits.get(message?.requestId);
@@ -174,8 +180,7 @@ export function createDesktopWebRtcBridge({
     // The OS consent picker may remain pending for up to 45 seconds.
     // This longer bounded startup window applies ONLY until a media answer;
     // after negotiation the normal 45-second live heartbeat applies.
-    return current!==null&&(now()-started>=MAX_AGE_MS||
-      (active?now()-seen>=MAX_IDLE_MS:now()-started>=MAX_OFFER_MS));
+    return current!==null&&(active?elapsedNow()-seen>=MAX_IDLE_MS:elapsedNow()-started>=MAX_OFFER_MS);
   }
   function send(op,sid,args={},timeout=5000){
     if(!child||child.killed||!child.stdin.writable)
@@ -256,7 +261,11 @@ export function createDesktopWebRtcBridge({
         env:workerEnv,
       });
     child=worker;stdout='';
-    worker.stdout.on('data',chunk=>{if(child===worker)receive(chunk);});
+    const decoder=new StringDecoder('utf8');
+    worker.stdout.on('data',chunk=>{if(child===worker)receive(decoder.write(chunk));});
+    const pipeFailed=()=>{if(child===worker)shutdown();};
+    worker.stdin.on?.('error',pipeFailed);
+    worker.stdout.on('error',pipeFailed);
     worker.once('error',()=>{if(child===worker)shutdown();});
     // Exit never clears the Stop fence; the OS may still have descendants
     // holding stdio. Even after close a separate containment proof is needed
@@ -266,7 +275,8 @@ export function createDesktopWebRtcBridge({
   }
 
   async function offer({session_id:sid,mode,sdp,input_control=false,video_profile},extra={}){
-    if(!UUID.test(String(sid))||mode!=='view'||typeof sdp!=='string'||
+    extra.signal?.throwIfAborted();
+    if(typeof sid!=='string'||!UUID.test(sid)||mode!=='view'||typeof sdp!=='string'||
        Buffer.byteLength(sdp)>MAX_SDP||sdp.length<100)
       throw new Error('Invalid view-only WebRTC offer');
     if(!stopRequest&&!child&&!pendingExit&&!control.pending)inputStopping=false;
@@ -275,15 +285,28 @@ export function createDesktopWebRtcBridge({
     if(video_profile!==undefined&&!['economy','balanced','smooth','sharp'].includes(video_profile))
       throw new Error('Invalid bounded video profile');
     if(typeof input_control!=='boolean')throw new Error('Invalid input consent');
-    inputEnabled=input_control;inputStopping=false;inputEpoch=String(now())+':'+sid;
+    if(extra.nativeControlPeer!==undefined&&(typeof extra.nativeControlPeer!=='string'||!/^[a-f0-9]{64}$/.test(extra.nativeControlPeer)))
+      throw new Error('Invalid encrypted desktop peer');
+    if(input_control&&extra.nativeIce&&!extra.nativeControlPeer)
+      throw new Error('Authenticated encrypted desktop peer required for hosted control');
+    controlPeer=extra.nativeControlPeer??null;
+    inputEnabled=input_control;inputStopping=false;inputEpoch=String(++offerGeneration)+':'+sid;
     lastExitedSession=null;
-    current=sid;started=seen=now();active=false;
-    let cancelled=false;
-    const cancel=()=>{cancelled=true;shutdown();};
+    current=sid;started=seen=elapsedNow();active=false;
+    const epoch=inputEpoch;
+    const same=()=>current===sid&&inputEpoch===epoch;
+    const checkOffer=()=>{
+      extra.signal?.throwIfAborted();
+      if(!same()||inputStopping||expired())
+        throw new Error('WebRTC offer no longer admitted');
+    };
+    const cancel=()=>{if(same()&&!inputStopping)shutdown();};
     extra.signal?.addEventListener('abort',cancel,{once:true});
     try{
+      checkOffer();
       start();
-      clock=setIntervalFn(()=>{if(expired())shutdown();},1000);
+      checkOffer();
+      clock=setIntervalFn(()=>{if(same()&&expired())shutdown();},1000);
       clock.unref?.();
       // All three desktop OS consent pickers can take longer than 19s.
       // The entire pending session is still capped at 64s by expired().
@@ -296,48 +319,67 @@ export function createDesktopWebRtcBridge({
           throw new Error('Windows private TURN requires frozen QA worker');
         const config=privateTurnReader({env,platform});
         const configured=await send('ice-config',sid,{config},offerTimeout);
+        checkOffer();
         if(configured.sessionId!==sid)
           throw new Error('Invalid Windows private TURN acknowledgement');
       }
       if(extra.nativeIce){
         const config=validateDeviceIce(extra.nativeIce,now());
         const configured=await send('ice-config',sid,{config},offerTimeout);
+        checkOffer();
         if(configured.sessionId!==sid)throw new Error('Invalid private device ICE acknowledgement');
       }
+      checkOffer();
       const answer=await send('offer',sid,{sdp,input_control,
         ...(video_profile===undefined?{}:{video_profile})},offerTimeout);
-      if(cancelled||!child||current!==sid||answer.sessionId!==sid||
+      checkOffer();
+      if(!child||answer.sessionId!==sid||
          answer.type!=='answer'||typeof answer.sdp!=='string'||
          Buffer.byteLength(answer.sdp)>MAX_SDP||expired())
         throw new Error('Invalid WebRTC worker answer');
-      active=true;seen=now();
+      active=true;seen=elapsedNow();
       // Compile the restricted Windows input helper while the browser is
       // negotiating video, only after this capture's explicit input consent.
       try{control.prepare();}catch{/* No input was sent; the first action can report readiness. */}
       return jsonResult({sessionId:sid,type:'answer',sdp:answer.sdp,
         ...(typeof answer.cursorEmbedded==='boolean'?{cursorEmbedded:answer.cursorEmbedded}:{})});
     }catch(error){
-      shutdown();
+      // An admitted Stop owns cleanup; a stale Offer must never touch a
+      // replacement session, even if its UUID is reused at the same tick.
+      if(same()&&!inputStopping)shutdown();
       throw error;
     }finally{
       extra.signal?.removeEventListener('abort',cancel);
     }
   }
-  async function heartbeat({session_id:sid}){
-    if(!UUID.test(String(sid))||sid!==current||!active||expired()){
+  async function heartbeat({session_id:sid},extra={}){
+    if((extra.nativeControlPeer??null)!==controlPeer)throw new Error('WebRTC viewer session unavailable');
+    if(typeof sid!=='string'||!UUID.test(sid)||sid!==current||!active||inputStopping||expired()){
       if(expired())shutdown();
       throw new Error('WebRTC viewer session is not active');
     }
+    extra.signal?.throwIfAborted();
+    const target=child,epoch=inputEpoch,owner=controlPeer;
+    const same=()=>child===target&&current===sid&&inputEpoch===epoch&&controlPeer===owner;
     try{
       const reply=await send('heartbeat',sid,{},4000);
-      if(reply.sessionId!==sid||!child||expired())
+      if(reply.sessionId!==sid||!same()||!active||inputStopping||expired())
         throw new Error('Invalid WebRTC lease acknowledgement');
-      seen=now();
-      return jsonResult({ok:true,sessionId:sid});
-    }catch(error){shutdown();throw error;}
+    }catch(error){
+      // A late renewal cannot terminate a replacement capture or interrupt
+      // the authorized Stop which already holds the native admission fence.
+      if(same()&&!inputStopping)shutdown();
+      throw error;
+    }
+    // The worker may have acknowledged a renewal after the RPC was cancelled.
+    // Do not extend the local lease or acknowledge success; a fresh authorized
+    // retry may renew it before the unchanged local deadline.
+    extra.signal?.throwIfAborted();
+    seen=elapsedNow();
+    return jsonResult({ok:true,sessionId:sid});
   }
   async function stopCore(sid){
-    if(!UUID.test(String(sid)))
+    if(typeof sid!=='string'||!UUID.test(sid))
       throw new Error('WebRTC viewer session not found');
     // Retry an exact session whose media worker is already closing or closed;
     // input retirement is a separate fence and must also complete.
@@ -384,11 +426,11 @@ export function createDesktopWebRtcBridge({
   const state=()=>{
     if(expired())shutdown();
     if(!stopRequest&&!child&&!pendingExit&&!control.pending)inputStopping=false;
-    return {sessionId:current??pendingExit?.session??(control.pending?lastExitedSession:null),active,inputEnabled,stopping:inputStopping||Boolean(pendingExit)||(!current&&control.pending>0),epoch:inputEpoch};
+    return {sessionId:current??pendingExit?.session??(control.pending?lastExitedSession:null),active,inputEnabled,stopping:inputStopping||Boolean(pendingExit)||(!current&&control.pending>0),epoch:inputEpoch,controlPeer};
   };
-  const control=createWebRtcSessionControl({state,now});
+  const control=createWebRtcSessionControl({state,now:elapsedNow});
   // Do not expose the internal alreadyExited override to callers.
-  return {offer,heartbeat,stop,control,status:()=>{const {epoch,...value}=state();return jsonResult(value);},shutdown:()=>shutdown(),
+  return {offer,heartbeat,stop,control,status:()=>{const {epoch,controlPeer,...value}=state();return jsonResult(value);},shutdown:()=>shutdown(),
     get activeSession(){return current;},
     get hasSession(){return Boolean(state().sessionId);},
   };
@@ -400,7 +442,7 @@ const bridge=createDesktopWebRtcBridge();
 export const desktopWebRtcSessionAvailable=()=>bridge.hasSession;
 export const desktopWebRtcHandlers={
   desktop_webrtc_offer:(args,extra)=>bridge.offer(args,extra),
-  desktop_webrtc_heartbeat:args=>bridge.heartbeat(args),
+  desktop_webrtc_heartbeat:(args,extra)=>bridge.heartbeat(args,extra),
   desktop_webrtc_stop:args=>bridge.stop(args),
   desktop_webrtc_status:()=>bridge.status(),
   desktop_webrtc_control:(args,extra)=>bridge.control(args,extra),

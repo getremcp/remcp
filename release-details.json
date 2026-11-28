@@ -1,9 +1,16 @@
 {
-  "version": "0.2.274",
-  "title": "Persistent consent-bound Windows native input and adaptive remote video quality.",
+  "version": "0.2.275",
+  "title": "Remote control session isolation and native video admission.",
   "changes": [
-    "Use a consent-bound persistent Windows native pointer/keyboard worker and verify the active desktop before delivery.",
-    "Acknowledge native mouse delivery and expire delayed paste after clipboard acknowledgement.",
-    "Adapt frame rate and resolution to RTCP feedback without reconnect; bound frame/input backlogs."
+    "Normalize SDR color metadata and reject incompatible native capture SDP before opening a screen stream.",
+    "Improve frame pacing and bounded remote-video quality handling.",
+    "Keep remote desktop session tabs independently controllable and fence stale input.",
+    "Clarify transport encryption and replay limitations in the security interface.",
+    "Independently verify Windows Authenticode evidence for legacy signed payloads while retaining the source-only release profile.",
+    "Bind native input and heartbeat to the authenticated HPKE peer; reject hosted plaintext control and prevent stale Windows input acknowledgements.",
+    "Preserve independent verified remote sessions in background tabs while retaining explicit Connect, device approval and exact Stop.",
+    "Retain Windows source compilation refusal through automatic update and owned-job recovery.",
+    "Avoid opening macOS System Settings or altering existing private file permissions during installation.",
+    "Harden TURN/TLS canary admission and native Stop host identity checks."
   ]
 }

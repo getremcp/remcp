@@ -21,3 +21,18 @@ export function holdRecoveryTarget(target,root=directory()){
 export function clearRecoveryHold(root=directory()){
  try{fs.unlinkSync(stateFile(root));}catch(error){if(error.code!=='ENOENT')throw error;}
 }
+
+// Independent per-stream detector; never truncate a security marker before
+// checking the incoming chunk or allow another pipe to complete its prefix.
+const BLOCK_MARKERS=Object.freeze(['REMCP_WINDOWS_PAYLOAD_BLOCKED','REMCP_WINDOWS_SOURCE_BLOCKED']);
+const MARKER_OVERLAP=Math.max(...BLOCK_MARKERS.map(marker=>marker.length))-1;
+export function createWindowsBlockMarkerDetector(){
+ let tail='',blocked=false;
+ return chunk=>{
+  if(blocked)return true;
+  const combined=tail+String(chunk);
+  blocked=BLOCK_MARKERS.some(marker=>combined.includes(marker));
+  tail=combined.slice(-MARKER_OVERLAP);
+  return blocked;
+ };
+}

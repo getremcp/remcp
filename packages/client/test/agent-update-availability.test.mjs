@@ -97,6 +97,25 @@ function fakeUpdater(){
   return child;
 }
 
+test('background updater is detached and hides its console while retaining diagnostic pipes', async t=>{
+  const child=fakeUpdater();
+  const calls=[];
+  const {monitor}=fixtureMonitor(t,{
+    resolveInvocation:()=>({command:'fixture',args:['update','--exact']}),
+    spawnUpdater:(...args)=>{calls.push(args);return child;},
+  });
+  await monitor.checkForUpdate({scheduled:true});
+  assert.equal(calls.length,1);
+  const [command,args,options]=calls[0];
+  assert.equal(command,'fixture');
+  assert.deepEqual(args,['update','--exact']);
+  assert.equal(options.detached,true);
+  assert.equal(options.windowsHide,true);
+  assert.deepEqual(options.stdio,['ignore','pipe','pipe']);
+  child.emit('exit',1);
+  child.emit('close',1);
+});
+
 test('synchronous start failure releases the in-flight gate for a newer release', async t=>{
   let starts=0;
   const {monitor,events,manifest}=fixtureMonitor(t,{
@@ -276,4 +295,25 @@ test('different pipes cannot synthesize a blocked-payload marker',async t=>{
   child.emit('exit',1);
   child.emit('close',1);
   assert.deepEqual(events.filter(e=>e.success===false).map(e=>e.reason),['updater-install-failed']);
+});
+
+test('source-only Windows compiler refusal holds the exact replacement after split output',async t=>{
+  const platform=Object.getOwnPropertyDescriptor(process,'platform');
+  Object.defineProperty(process,'platform',{...platform,value:'win32'});
+  t.after(()=>Object.defineProperty(process,'platform',platform));
+  t.mock.method(console,'error',()=>{});
+  const child=fakeUpdater();
+  let starts=0;
+  const {monitor,events,configRoot}=fixtureMonitor(t,{spawnUpdater:()=>{starts++;return child;}});
+  await monitor.checkForUpdate({scheduled:true});
+  child.stderr.emit('data',Buffer.from('REMCP_WINDOWS_SOURCE_'));
+  child.stdout.emit('data',Buffer.from('unrelated output'));
+  child.stderr.emit('data',Buffer.from('BLOCKED: managed compilation failed\n'+'x'.repeat(8192)));
+  child.emit('exit',1);
+  child.emit('close',1);
+  assert.deepEqual(events.filter(e=>e.success===false).map(e=>e.reason),['payload-blocked']);
+  const hold=JSON.parse(readFileSync(path.join(configRoot,'windows-recovery-hold.json'),'utf8'));
+  assert.equal(hold.target,'@remcp/remcp@999.0.0|@remcp/runtime@999.0.0');
+  await monitor.checkForUpdate({scheduled:true});
+  assert.equal(starts,1);
 });

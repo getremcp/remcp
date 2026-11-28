@@ -40,7 +40,7 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
       {
         capabilities: {
           tools: { listChanged: true },
-          experimental: { 'remcp/telemetry': { version: 1, optOut: true } },
+          experimental: { 'remcp/telemetry': { version: 1, optOut: true }, 'remcp/native-control-peer': { version: 1 } },
         },
         instructions,
         cacheHints: {
@@ -56,7 +56,7 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
       const registered = server.registerTool(
         definition.name,
         toolConfig(definition, fromJsonSchema),
-        async (args, context) => invokeTool(definition.name, args || {}, { signal: context?.mcpReq?.signal, nativeIce:context?.mcpReq?._meta?.['remcp/native-ice'] }),
+        async (args, context) => invokeTool(definition.name, args || {}, { signal: context?.mcpReq?.signal, nativeIce:context?.mcpReq?._meta?.['remcp/native-ice'], nativeControlPeer:context?.mcpReq?._meta?.['remcp/native-control-peer'] }),
       );
       registrations.set(definition.name, registered);
        if (!initiallySupported.has(definition.name)) registered.disable();

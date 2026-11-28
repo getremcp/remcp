@@ -190,7 +190,7 @@ export async function ensureAccessibilityReady(session) {
   } else await pending;
 }
 
-export async function browserSnapshot(args) {
+export async function browserSnapshot(args, { requireUnique = false } = {}) {
   return withTarget(args, async (session, target) => {
     await ensureAccessibilityReady(session);
     const { nodes = [] } = await session.send('Accessibility.getFullAXTree');
@@ -272,7 +272,7 @@ export async function browserSnapshot(args) {
     const result = jsonResult(payload);
     result.content.push({ type:'image', data, mimeType:'image/png' });
     return result;
-  });
+  }, { requireUnique });
 }
 
 export function findExpression(args) {

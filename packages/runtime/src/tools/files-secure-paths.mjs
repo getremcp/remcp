@@ -263,10 +263,19 @@ export async function openDirectoryPath(absolute, { create = false, allowOutside
   }
 }
 
-export async function openEntryAtPath(absolute, flags) {
+export async function openEntryAtPath(absolute, flags, { allowParentAlias = false } = {}) {
   const descriptorFile = /^\/proc\/(?:self|\d+)\/fd\/\d+$/.test(absolute);
   if (process.platform === 'linux' && constants.O_NOFOLLOW && constants.O_DIRECTORY && !descriptorFile) {
-    const parent = await openDirectoryPath(path.dirname(absolute));
+    const parentPath = path.dirname(absolute);
+    const readOnly = flags === READ_NOFOLLOW || flags === READ_NOFOLLOW_NONBLOCK;
+    // Unrestricted reads use the same parent-alias semantics as directory
+    // traversal, while the leaf is still opened with O_NOFOLLOW. Never
+    // re-resolve a descriptor path or a confined path through realpath.
+    const allowAlias = allowParentAlias && readOnly && !runtimeConfig.allowedRoots.length
+      && parentPath !== '/proc' && !parentPath.startsWith('/proc/');
+    const parent = await (allowAlias
+      ? openLinuxDirectoryAnchor(parentPath)
+      : openDirectoryPath(parentPath));
     try {
       const handle = await open(path.join(parent.anchor, path.basename(absolute)), flags);
       return {
@@ -300,8 +309,8 @@ export function warnOnHardlink(label, info) {
   console.warn(`ReMCP runtime: ${label} has ${info.nlink} hard links, so the same file is reachable from outside the allowed roots`);
 }
 
-export async function openRegularFileAtPath(absolute, flags, label = absolute) {
-  const opened = await openEntryAtPath(absolute, flags);
+export async function openRegularFileAtPath(absolute, flags, label = absolute, options = {}) {
+  const opened = await openEntryAtPath(absolute, flags, options);
   try {
     const info = assertRegularFile(await opened.handle.stat(), label);
     warnOnHardlink(label, info);
@@ -314,6 +323,12 @@ export async function openRegularFileAtPath(absolute, flags, label = absolute) {
 
 export async function openRegularFile(absolute, flags = READ_NOFOLLOW) {
   return openRegularFileAtPath(absolute, flags, absolute);
+}
+
+// Only explicit file reads opt in. Other callers may use O_RDONLY before
+// chmod/chown, so read-only descriptor flags alone are not authorization.
+export async function openReadRegularFile(absolute) {
+  return openRegularFileAtPath(absolute, READ_NOFOLLOW_NONBLOCK, absolute, { allowParentAlias:true });
 }
 
 async function openLinuxDirectoryAnchor(absolute, options = {}) {
@@ -404,12 +419,37 @@ export async function ensureDirectoryPath(absolute, options = {}) {
   await trustedNonLinuxDirectory(absolute, { create:true });
 }
 
-export async function readRegularBuffer(absolute, maxBytes = Infinity) {
-  const opened = await openRegularFile(absolute);
+// Some virtual files report size zero but have readable content. Never
+// silently advertise an empty regular-file snapshot or hash for them.
+export async function assertSnapshotEof(handle, size) {
+  const { bytesRead } = await handle.read(Buffer.alloc(1), 0, 1, size);
+  if (bytesRead !== 0) fail('File changed or has non-snapshot size metadata');
+}
+
+export async function readRegularBuffer(absolute, maxBytes = MAX_INLINE_FILE_BYTES, { allowParentAlias = true, signal = null } = {}) {
+  throwIfCancelled(signal);
+  const opened = await (allowParentAlias ? openReadRegularFile(absolute) : openRegularFile(absolute, READ_NOFOLLOW_NONBLOCK));
   const { handle, info } = opened;
   try {
-    if (info.size > maxBytes) fail(`File is too large to read inline (${info.size} bytes)`);
-    return { info, buffer: await handle.readFile() };
+    throwIfCancelled(signal);
+    if (!Number.isSafeInteger(info.size) || info.size < 0 || info.size > maxBytes) fail(`File is too large to read inline (${info.size} bytes)`);
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      throwIfCancelled(signal);
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (!Number.isSafeInteger(bytesRead) || bytesRead <= 0 || bytesRead > buffer.length - offset)
+        fail('File changed or ended during inline read');
+      offset += bytesRead;
+    }
+    throwIfCancelled(signal);
+    await assertSnapshotEof(handle, info.size);
+    throwIfCancelled(signal);
+    const after = await handle.stat();
+    throwIfCancelled(signal);
+    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
+      fail('File changed during inline read');
+    return { info, buffer };
   } finally {
     await opened.close();
   }

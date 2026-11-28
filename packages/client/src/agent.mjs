@@ -83,7 +83,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   let mcp = null;
   const e2eeEndpoint = e2eeProfile ? createAgentE2eeEndpoint({
     ...e2eeProfile, deviceId,
-    invokeRuntimeTool:(mcp,params,options)=>callAgentRuntimeTool({mcp,params,options,serverUrl,deviceToken,encrypted:true}),
+    invokeRuntimeTool:(mcp,params,options,encryptedPeer)=>callAgentRuntimeTool({mcp,params,options,serverUrl,deviceToken,encrypted:true,encryptedPeer}),
     getRuntimeState: () => ({ mcp, runtimeDown, callTimeoutMs }),
   }) : null;
   let localE2eeApproval = null;

@@ -6,10 +6,10 @@ import {createAgentE2eeEndpoint} from '../src/agent-e2ee-endpoint.mjs';
 import {createE2eeDeviceClient} from '../src/agent-e2ee-client.mjs';
 import {AI_DESKTOP_E2EE_TOOLS} from '../src/cli/e2ee-native-enrollment.mjs';
 const deviceId='device-1234';
-async function fixture({mode='control',tools,invoke,catalog,now=Date.now}={}){
+async function fixture({mode='control',tools,invoke,catalog,now=Date.now,invokeRuntimeTool}={}){
   const device=await createE2eeIdentity(),owner=await createE2eeIdentity(),calls=[],wire=[];
   let peer={publicKey:owner.publicKey,fingerprint:owner.fingerprint,mode,tools};
-  const endpoint=createAgentE2eeEndpoint({identity:device,deviceId,now,getPeer:async()=>peer,
+  const endpoint=createAgentE2eeEndpoint({identity:device,deviceId,now,getPeer:async()=>peer,invokeRuntimeTool,
     getRuntimeState:()=>({runtimeDown:false,mcp:{
       listTools:async()=>({tools:catalog||[{name:'get_system_info',annotations:{readOnlyHint:true}},
         {name:'write',annotations:{readOnlyHint:false}},{name:'unknown'}]}),
@@ -256,4 +256,21 @@ test('authenticated Stop can still execute with all multipart upload slots occup
     assert.equal(f.endpoint.pressure().uploadsPending,32);
     assert.equal(f.calls.length,1);
   }finally{f.endpoint.close();}
+});
+
+test('authenticated HPKE peer identity is derived locally, never from client arguments',async()=>{
+ const seen=[];
+ const f=await fixture({catalog:[{name:'desktop_webrtc_control'}],
+  invokeRuntimeTool:async(mcp,params,budget,peer)=>{
+   seen.push({params,peer});return {ok:true};
+  }});
+ try{
+  const forged='f'.repeat(64);
+  await f.client.callTool({name:'desktop_webrtc_control',arguments:{session_id:'fixture'},
+    _meta:{'remcp/native-control-peer':forged}});
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].peer,f.owner.fingerprint);
+  assert.notEqual(seen[0].peer,forged);
+  assert.deepEqual(seen[0].params,{name:'desktop_webrtc_control',arguments:{session_id:'fixture'}});
+ }finally{f.endpoint.close();}
 });

@@ -202,27 +202,52 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
   }
   const child = spawn(ripgrep(), args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide:true });
   session.cancel = () => child.kill('SIGTERM');
-  let buffer = '';
+  let buffer = '', lineTruncated = false;
   let stderr = '';
   let collected = 0;
   let capped = false;
-  child.stdout.on('data', chunk => {
-    buffer += chunk.toString('utf8');
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    const batch = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      batch.push(displayRipgrepLine(line, target));
-      collected += 1;
-      if (collected >= maxResults) { capped = true; child.kill('SIGTERM'); break; }
+  const maxLineChars = 64 * 1024;
+  const emitLine = () => {
+    const line = lineTruncated ? buffer + ' … [search line truncated]' : buffer;
+    buffer = '';
+    if (lineTruncated) {
+      const warning = 'Long search lines were truncated; use read_file for complete matches.';
+      if (!session.warning?.includes(warning)) session.warning = session.warning ? session.warning + '; ' + warning : warning;
     }
-    appendSearchResults(session, batch);
+    lineTruncated = false;
+    if (!line.trim()) return;
+    collected += 1;
+    if (!appendSearchResults(session, [displayRipgrepLine(line, target)]) || collected >= maxResults) {
+      capped = true;
+      child.kill('SIGTERM');
+    }
+  };
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    if (capped || session.status !== 'running') return;
+    let start = 0;
+    while (start < chunk.length && !capped) {
+      const newline = chunk.indexOf('\n', start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (!lineTruncated) {
+        const room = maxLineChars - buffer.length;
+        let take = Math.min(end - start, room);
+        if (take < end - start) {
+          const last = chunk.charCodeAt(start + take - 1);
+          if (take > 0 && last >= 0xd800 && last <= 0xdbff) take--;
+          lineTruncated = true;
+        }
+        buffer += chunk.slice(start, start + take);
+      }
+      if (newline < 0) break;
+      emitLine();
+      start = newline + 1;
+    }
   });
-  child.stderr.on('data', chunk => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-2000); });
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-2000); });
   child.on('error', error => finishSearchSession(session, 'failed', error.message));
   child.on('close', code => {
-    if (session.status !== 'running') { finishSearchSession(session, session.status); return; }
+    if (session.status !== 'running') return;
+    if (!capped && (buffer || lineTruncated)) emitLine();
     // ripgrep exits 2 both for fatal invocation errors and for partial traversal errors.
     // Descendant OS errors are recoverable: preserve readable matches and surface a warning.
     if (code === 2 && stderr.trim()) {
@@ -242,10 +267,10 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
   await walk(target, {
     includeHidden,
     skipDirectories: includeIgnored ? new Set() : SKIP_DIRECTORIES,
-    stopped: () => session.status !== 'running' || collected >= maxResults,
+    stopped: () => session.status !== 'running' || collected >= maxResults || session.resultBudgetReached,
     onWarning: warning => rememberSearchWarning(session, warning),
   }, async file => {
-    if (session.status !== 'running' || collected >= maxResults) return;
+    if (session.status !== 'running' || collected >= maxResults || session.resultBudgetReached) return;
     if (fileGlobs.length && !fileGlobs.some(glob => glob.test(path.basename(file.displayPath)))) return;
     if (searchType === 'files') {
       const base = path.basename(file.displayPath);
@@ -260,7 +285,7 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
     if (looksBinary(buffer)) return;
     const lines = splitLines(buffer.toString('utf8'));
     for (let index = 0; index < lines.length; index += 1) {
-      if (session.status !== 'running' || collected >= maxResults) return;
+      if (session.status !== 'running' || collected >= maxResults || session.resultBudgetReached) return;
       if (!matchLine(lines[index], matcher, ignoreCase)) continue;
       const context = [];
       if (contextLines) {
@@ -273,7 +298,7 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
       appendSearchResults(session, [formatContentResult(file.displayPath, index + 1, lines[index], context)]);
     }
   });
-  finishSearchSession(session, session.status === 'running' ? (collected >= maxResults ? 'capped' : 'completed') : session.status);
+  finishSearchSession(session, session.status === 'running' ? (collected >= maxResults || session.resultBudgetReached ? 'capped' : 'completed') : session.status);
 }
 
 export async function startSearchTool(args) {

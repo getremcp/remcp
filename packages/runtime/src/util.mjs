@@ -142,24 +142,43 @@ export function fitsOutput(text, maxBytes) {
   return Buffer.byteLength(value, 'utf8') <= limit && frameBytes(value) <= limit;
 }
 
+// A byte offset in the middle of a UTF-8 character is not a valid slice
+// boundary. The source buffer is produced by Node's UTF-8 encoder.
+function utf8Boundary(buffer, offset) {
+  while (offset > 0 && offset < buffer.length && (buffer[offset] & 0xc0) === 0x80) offset--;
+  return offset;
+}
+
+function previewPrefix(value, limit) {
+  let end = Math.min(value.length, limit);
+  if (end < value.length && end > 0 &&
+      value.charCodeAt(end - 1) >= 0xd800 && value.charCodeAt(end - 1) <= 0xdbff &&
+      value.charCodeAt(end) >= 0xdc00 && value.charCodeAt(end) <= 0xdfff) end--;
+  return value.slice(0, end);
+}
+
 export function truncate(text, maxBytes) {
   const limit = maxBytes || liveConfig('maxOutputBytes');
   const value = String(text);
   if (fitsOutput(value, limit)) return value;
-  // Shrink until the escaped frame fits, so the escaped size is what the caller gets is bounded.
-  let size = Math.min(Buffer.byteLength(value, 'utf8'), limit);
-  let rendered = '';
+  const buffer = Buffer.from(value, 'utf8');
+  const marker = `… output truncated (${buffer.length} bytes, limit ${limit}) …`;
+  // Shrink escaped size, not merely the original UTF-8 length. Reuse the
+  // encoded source throughout, preserving whole characters on both ends.
+  let size = Math.min(buffer.length, limit);
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const buffer = Buffer.from(value, 'utf8');
-    const head = buffer.subarray(0, Math.max(0, Math.floor(size * 0.7))).toString('utf8');
-    const tail = buffer.subarray(Math.max(0, buffer.length - Math.floor(size * 0.2))).toString('utf8');
-    rendered = `${head}\n… output truncated (${buffer.length} bytes, limit ${limit}) …\n${tail}`;
+    const head = buffer.subarray(0, utf8Boundary(buffer, Math.floor(size * 0.7))).toString('utf8');
+    let tailStart = Math.max(0, buffer.length - Math.floor(size * 0.2));
+    while (tailStart < buffer.length && (buffer[tailStart] & 0xc0) === 0x80) tailStart++;
+    const tail = buffer.subarray(tailStart).toString('utf8');
+    const rendered = `${head}\n${marker}\n${tail}`;
     if (frameBytes(rendered) <= limit) return rendered;
     size = Math.floor(size * 0.6);
-    if (size < 512) break;
   }
-  const buffer = Buffer.from(value, 'utf8');
-  return `${buffer.subarray(0, 256).toString('utf8')}\n… output truncated (${buffer.length} bytes, limit ${limit}) …`;
+  // With very escape-heavy input, a fixed-size fallback is not safe either.
+  // Normal configured limits are >= 1024, but honor smaller explicit limits.
+  if (frameBytes(marker) > limit) return frameBytes('…') <= limit ? '…' : '';
+  return marker;
 }
 
 // structuredContent mirrors the text so a client can rely on the declared outputSchema, but the
@@ -173,7 +192,7 @@ export function text(value, isError = false) {
   const size = Buffer.byteLength(rendered, 'utf8');
   const mirror = size <= STRUCTURED_MIRROR_LIMIT_BYTES
     ? rendered
-    : `${rendered.slice(0, 512)}… (${size} bytes total; the full result is in the text content)`;
+    : `${previewPrefix(rendered, 512)}… (${size} bytes total; the full result is in the text content)`;
   return { content: [{ type: 'text', text: rendered }], structuredContent: { text: mirror }, ...(isError ? { isError: true } : {}) };
 }
 
@@ -183,7 +202,7 @@ export function structured(value, fallbackText = null) {
   const rendered = truncate(fallbackText == null ? JSON.stringify(value, null, 2) : String(fallbackText));
   let structuredContent;
   if (bytes > STRUCTURED_MIRROR_LIMIT_BYTES) {
-    structuredContent = { truncated: true, bytes, preview: rendered.slice(0, 2048) };
+    structuredContent = { truncated: true, bytes, preview: previewPrefix(rendered, 2048) };
   } else if (value && typeof value === 'object' && !Array.isArray(value)) {
     structuredContent = value;
   } else {

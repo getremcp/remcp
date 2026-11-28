@@ -9,14 +9,14 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
   fastInput=process.platform==='win32'&&handlers===desktopHandlers?createWindowsWebRtcInput():null}){
   let pendingCount=0,retirement=null;
   let queue=Promise.resolve(),lastEpoch='',lastSequence=0,display=null,checkedAt=0;
-  const admitted=(sid,epoch)=>{const s=state();return s.sessionId===sid&&s.epoch===epoch&&s.active&&s.inputEnabled&&!s.stopping;};
+  const admitted=(sid,epoch,peer)=>{const s=state();return s.sessionId===sid&&s.epoch===epoch&&s.active&&s.inputEnabled&&!s.stopping&&(s.controlPeer??null)===peer;};
   const control=({session_id:sid,input},extra={})=>{
     if(retirement)return Promise.reject(new Error('WebRTC input session unavailable'));
     if(pendingCount>=MAX_PENDING)return Promise.reject(new Error('WebRTC input queue full'));
-    const epoch=state().epoch,parsed=parseWebRtcControlInput(input);
+    const epoch=state().epoch,peer=extra.nativeControlPeer??null,parsed=parseWebRtcControlInput(input);
     // Admission is required both at submission and execution. A queued
     // command must not inherit consent or a replacement capture epoch.
-    if(!parsed||!admitted(sid,epoch)||extra.signal?.aborted)
+    if(!parsed||!admitted(sid,epoch,peer)||extra.signal?.aborted)
       return Promise.reject(new Error('WebRTC input session unavailable'));
     const receivedAt=now();
     const maxWait=parsed.kind==='scroll'||(parsed.kind==='pointer'&&parsed.op==='move')
@@ -26,7 +26,7 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
     };
     pendingCount++;
     const execute=async()=>{
-      if(!admitted(sid,epoch)||extra.signal?.aborted)throw new Error('WebRTC input session unavailable');
+      if(!admitted(sid,epoch,peer)||extra.signal?.aborted)throw new Error('WebRTC input session unavailable');
       if(lastEpoch!==epoch){lastEpoch=epoch;lastSequence=0;display=null;checkedAt=0;}
       if(parsed.seq<=lastSequence)throw new Error('WebRTC input sequence replay');
       lastSequence=parsed.seq;
@@ -34,8 +34,11 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
       // The Windows worker receives only validated typed input; its fresh OS
       // session probe and current primary-display lookup run in the same process.
       if(fastInput?.supports(parsed)){
-        await withFreshUiAfterAction(()=>{requireFresh();return fastInput.dispatch(parsed,extra);});
-        if(!admitted(sid,epoch)||extra.signal?.aborted)throw new Error('WebRTC input session ended');
+        await withFreshUiAfterAction(()=>{
+          if(!admitted(sid,epoch,peer)||extra.signal?.aborted)throw new Error('WebRTC input session ended');
+          requireFresh();return fastInput.dispatch(parsed,extra);
+        });
+        if(!admitted(sid,epoch,peer)||extra.signal?.aborted)throw new Error('WebRTC input session ended');
         return jsonResult({ok:true,seq:parsed.seq});
       }
       if(['pointer','drag','scroll'].includes(parsed.kind)&&(!display||now()-checkedAt>=3000)){
@@ -45,7 +48,7 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
         if(!display)throw new Error('Remote display unavailable');
         checkedAt=now();
       }
-      if(!admitted(sid,epoch)||extra.signal?.aborted)throw new Error('WebRTC input session ended');
+      if(!admitted(sid,epoch,peer)||extra.signal?.aborted)throw new Error('WebRTC input session ended');
       requireFresh();
       const tool=toDeviceTool(parsed,display),handler=tool&&handlers[tool.name];
       if(typeof handler!=='function')throw new Error('Remote input unavailable');
@@ -53,7 +56,7 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
       // Native Stop/revocation may start while the OS input handler is
       // pending. The side effect cannot be undone, but stale success must
       // never cross the ended session or be replayed into its replacement.
-      if(!admitted(sid,epoch)||extra.signal?.aborted)
+      if(!admitted(sid,epoch,peer)||extra.signal?.aborted)
         throw new Error('WebRTC input session ended');
       if(reply?.isError)throw new Error('Remote input failed');
       const result={ok:true,seq:parsed.seq};

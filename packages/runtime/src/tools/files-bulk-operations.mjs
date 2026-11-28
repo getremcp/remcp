@@ -29,6 +29,10 @@ export async function readFilesTool(args, extra = {}) {
   const maxLinesPerFile = clampInteger(args.max_lines_per_file, liveConfig('maxReadLines'), 1, 20000);
   const includeIgnored = args.include_ignored === true;
   const matcher = globToRegExp(pattern);
+  const matches = target => {
+    const relative = path.relative(root, target) || path.basename(target);
+    return matcher.test(relative.split(path.sep).join('/')) || matcher.test(path.basename(target));
+  };
   const rootInfo = await getPathInfo(root).catch(() => null);
   // A file path is matched directly; a directory is walked without following links.
   const walk = rootInfo?.isFile()
@@ -37,12 +41,10 @@ export async function readFilesTool(args, extra = {}) {
       maxFiles: maxFiles + 1,
       skip: includeIgnored ? ['.remcp-trash*'] : ['node_modules', '.git', '.remcp-trash*'],
       signal: extra.signal,
+      acceptPath: matches,
     });
   const candidates = await confineAll(walk.files);
-  const matched = candidates.filter(target => {
-    const relative = path.relative(root, target) || path.basename(target);
-    return matcher.test(relative.split(path.sep).join('/')) || matcher.test(path.basename(target));
-  });
+  const matched = candidates.filter(matches);
   const files = matched.slice(0, maxFiles);
   if (!files.length) return text(`No files matched ${pattern} under ${displayPath(root)}.`);
   const sections = [];
@@ -229,7 +231,7 @@ export async function applyPatchTool(args) {
     try {
       const absolute = await resolveSafePath(target);
       let original = '';
-      try { original = (await readTextFile(absolute)).content; } catch (error) {
+      try { original = (await readTextFile(absolute, { allowParentAlias:false })).content; } catch (error) {
         if (file.oldPath === '/dev/null' || /not found/i.test(error?.message || '')) original = '';
         else throw error;
       }

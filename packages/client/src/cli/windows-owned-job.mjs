@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { windowsOwnedJobScript } from './windows-owned-job-source.mjs';
+import { createWindowsBlockMarkerDetector } from '../windows-recovery-state.mjs';
 
 function quote(value) {
   if (typeof value !== 'string' || value.includes('\0')) throw new Error('Invalid owned-job argument');
@@ -27,6 +28,9 @@ export function spawnWindowsOwnedJob(application, args, { cwd, log, env = proces
     cwd:path.dirname(powershell), env, windowsHide:true, stdio:['pipe','pipe','pipe'],
   });
   let output = '', stderr = '', started = false, empty = false, settled = false, sawReady = false;
+  const detectBlocked=createWindowsBlockMarkerDetector();
+  let payloadBlocked=false;
+  const blockedError=()=>new Error('REMCP_WINDOWS_PAYLOAD_BLOCKED: Windows job initialization refused');
   let resolveReady, rejectReady, resolveDone, rejectDone;
   const ready = new Promise((resolve, reject) => { resolveReady=resolve; rejectReady=reject; });
   const done = new Promise((resolve, reject) => { resolveDone=resolve; rejectDone=reject; });
@@ -37,12 +41,15 @@ export function spawnWindowsOwnedJob(application, args, { cwd, log, env = proces
   // Resource-constrained ARM64 VMs can need more than 15 seconds. Keep one bounded
   // deadline for the complete handshake, without weakening job ownership checks.
   const timer = setTimeout(() => {
-    fail(new Error('Windows job startup timed out during ' +
+    fail(payloadBlocked?blockedError():new Error('Windows job startup timed out during ' +
       (sawReady ? 'process creation' : 'PowerShell initialization')));
     helper.kill();
   }, 45000);
   helper.stdin.on('error', () => {});
-  helper.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2048); });
+  helper.stderr.on('data', chunk => {
+    if(detectBlocked(chunk))payloadBlocked=true;
+    stderr = (stderr + chunk).slice(-2048);
+  });
   helper.stdout.on('data', chunk => {
     output += chunk.toString('utf8');
     if (output.length > 4096) { fail(new Error('Invalid Windows job response')); helper.kill(); return; }
@@ -67,7 +74,7 @@ export function spawnWindowsOwnedJob(application, args, { cwd, log, env = proces
     clearTimeout(timer); helper.ownedJob.running=false; settled=true;
     helper.ownedJob.confirmedEmpty = code === 0 && started && empty;
     if (helper.ownedJob.confirmedEmpty) resolveDone();
-    else fail(new Error('Windows owned job failed: ' + stderr.trim().slice(0,300)));
+    else fail(payloadBlocked?blockedError():new Error('Windows owned job failed: ' + stderr.trim().slice(0,300)));
     if (!started) rejectReady(new Error('Windows job exited before readiness'));
   });
   helper.ownedJob = { ready, done, running:false, confirmedEmpty:false, pid:null, stop: async () => {

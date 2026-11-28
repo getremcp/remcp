@@ -1,9 +1,18 @@
 import { ToolError } from './util.mjs';
+import { withPressedInput, normalizePointerButton, parseKeyboardShortcut } from './desktop-input-transaction.mjs';
 
 // Bind input operations to the owning portal session manager. Never establish an
 // independent session here: restore tokens, grant revocation and cleanup belong to
 // wayland-remote-desktop.mjs.
 export function createWaylandInput(ensureWaylandRemoteDesktop) {
+const busyKeyboardSessions = new WeakSet();
+async function exclusiveKeyboard(state, run) {
+  // Do not queue input across a potentially changed active window.
+  if(busyKeyboardSessions.has(state))throw new ToolError('Wayland keyboard is busy; retry after verifying the target');
+  busyKeyboardSessions.add(state);
+  try{return await run();}
+  finally{busyKeyboardSessions.delete(state);}
+}
 function keysymForToken(tokenValue) {
   const token = String(tokenValue || '').trim();
   const normalized = token.toLowerCase();
@@ -60,25 +69,18 @@ function keycodeForToken(tokenValue) {
   return Number.isInteger(named[token]) ? named[token] : null;
 }
 
-async function notifyToken(state, token, keyState) {
-  if (state.backend === 'xdg-eis') {
-    const keycode = keycodeForToken(token);
-    if (!Number.isInteger(keycode)) throw new ToolError(`Unsupported EIS keyboard token: ${token}`);
-    return notifyKeycode(state, keycode, keyState);
-  }
-  return notifyKeysym(state, keysymForToken(token), keyState);
-}
-
 async function portalShortcut(shortcut, options = {}) {
+  const {modifiers,key} = parseKeyboardShortcut(shortcut);
+  const tokens = [...modifiers,key];
   const state = options.state || await ensureWaylandRemoteDesktop(options);
-  const tokens = String(shortcut || '').split('+').map(value => value.trim()).filter(Boolean);
-  if (!tokens.length) throw new ToolError('shortcut or key is required');
-  const modifiers = tokens.slice(0, -1);
-  const key = tokens.at(-1);
-  for (const modifier of modifiers) await notifyToken(state, modifier, 1);
-  await notifyToken(state, key, 1);
-  await notifyToken(state, key, 0);
-  for (const modifier of [...modifiers].reverse()) await notifyToken(state, modifier, 0);
+  const eis = state.backend === 'xdg-eis';
+  const codes = tokens.map(token => {
+    const code = eis ? keycodeForToken(token) : keysymForToken(token);
+    if (!Number.isInteger(code)) throw new ToolError(`Unsupported EIS keyboard token: ${token}`);
+    return code;
+  });
+  const notify = eis ? notifyKeycode : notifyKeysym;
+  await exclusiveKeyboard(state,()=>withPressedInput(codes, (code, pressed) => notify(state, code, pressed)));
 }
 
 function eisStrokeForChar(char) {
@@ -95,29 +97,31 @@ function eisStrokeForChar(char) {
   return null;
 }
 
+function literalKeysym(char) {
+  if(char==='\n'||char==='\r')return 0xff0d;
+  if(char==='\t')return 0xff09;
+  const code=char.codePointAt(0);
+  if(code<32||(code>=127&&code<160)||(code>=0xd800&&code<=0xdfff))
+    throw new ToolError('Unsupported control or malformed Unicode character for direct typing');
+  return code<=0xff?code:(0x01000000|code);
+}
+
 async function portalTypeText(value, { delayMs = 1, timeoutMs, state: suppliedState } = {}) {
   const state = suppliedState || await ensureWaylandRemoteDesktop({ timeoutMs });
-  const input = String(value ?? '');
-  if (state.backend === 'xdg-eis') {
-    const strokes = [...input].map(eisStrokeForChar);
-    if (strokes.some(stroke => !stroke)) {
-      throw new ToolError('EIS 1.2 direct typing supports ASCII only; use accessibility or clipboard-paste input for Unicode text');
-    }
+  const input = String(value ?? '').replace(/\r\n|\r/g,'\n');
+  const eis = state.backend === 'xdg-eis';
+  const strokes = eis ? [...input].map(eisStrokeForChar) : [...input].map(char=>({keycode:literalKeysym(char),shift:false}));
+  if (strokes.some(stroke => !stroke)) {
+    throw new ToolError('EIS 1.2 direct typing supports ASCII only; use accessibility or clipboard-paste input for Unicode text');
+  }
+  const notify=eis?notifyKeycode:notifyKeysym;
+  await exclusiveKeyboard(state,async()=>{
     for (const stroke of strokes) {
-      if (stroke.shift) await notifyKeycode(state, 42, 1);
-      await notifyKeycode(state, stroke.keycode, 1);
-      await notifyKeycode(state, stroke.keycode, 0);
-      if (stroke.shift) await notifyKeycode(state, 42, 0);
+      await withPressedInput(stroke.shift ? [42, stroke.keycode] : [stroke.keycode],
+        (code, pressed) => notify(state, code, pressed));
       if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, Math.min(1000, delayMs)));
     }
-    return;
-  }
-  for (const char of input) {
-      const keysym = char === '\n' ? 0xff0d : char === '\t' ? 0xff09 : keysymForToken(char);
-      await notifyKeysym(state, keysym, 1);
-      await notifyKeysym(state, keysym, 0);
-    if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, Math.min(1000, delayMs)));
-  }
+  });
 }
 
 async function portalPointerMotion(dx, dy, options = {}) {
@@ -139,8 +143,8 @@ async function portalPointerMotionAbsolute(x, y, options = {}) {
 }
 
 async function portalPointerButton(button, pressed, options = {}) {
+  const code = {left:0x110,right:0x111,middle:0x112}[normalizePointerButton(button)];
   const state = options.state || await ensureWaylandRemoteDesktop(options);
-  const code = String(button || 'left').toLowerCase() === 'right' ? 0x111 : String(button || 'left').toLowerCase() === 'middle' ? 0x112 : 0x110;
   if (state.backend === 'xdg-eis') {
     await state.send({ op:'button', button:code, pressed:Boolean(pressed) });
     return;

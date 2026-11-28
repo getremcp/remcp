@@ -19,13 +19,12 @@ import re
 import stat
 import sys
 import time
-
 from native_platform_capture import NativeDesktopCapture, native_source_allowed
+from video_profiles import configure_video_bitrate, video_profile
 from windows_parent_watch import guard_agent_process
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
-from session_lease import ViewerLease, NEGOTIATION_SECONDS
+from session_lease import ViewerLease, NEGOTIATION_SECONDS, NativeStopFence
 from synthetic_track import SyntheticVideoTrack
-
 LOG = logging.getLogger("remcp-webrtc-worker")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z", re.I)
 MAX_LINE = 70_000
@@ -215,16 +214,15 @@ class ScreenWorker:
         self.private_ice_config = None
         self.closed = False
         self.pending = set()
+        self.stop_fence = NativeStopFence()
 
     def current(self, sid):
         return (self.generation == sid and not self.closed and
                 self.lease is not None and self.lease.matches(sid))
-
     def set_windows_private_ice(self, sid, config, platform=None):
         if (sys.platform if platform is None else platform) != "win32":
             raise ValueError("invalid_private_ice_config")
         return self.set_private_ice(sid, config, platform="win32")
-
     def set_private_ice(self, sid, config, platform=None):
         """Private stdio configuration from a preverified local owner file.
 
@@ -234,13 +232,15 @@ class ScreenWorker:
         target = sys.platform if platform is None else platform
         if target not in ("win32", "darwin", "linux") or not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
             raise ValueError("invalid_private_ice_config")
-        if self.generation is not None or self.peer is not None or self.private_ice_sid:
+        if self.stop_fence.blocked or self.generation is not None or self.peer is not None or self.private_ice_sid:
             raise ValueError("screen_busy")
         parse_private_ice_config(config)
         self.private_ice_sid = sid
         self.private_ice_config = config
 
     async def stop(self, sid=None):
+        if self.stop_fence.blocked:
+            return await self.stop_fence.wait(sid)
         if sid is not None and self.generation != sid:
             # A disconnected peer may have already completed native cleanup.
             # A repeated Stop is safe only for that exact completed session.
@@ -248,6 +248,7 @@ class ScreenWorker:
                     and self.peer is None and self.bridge is None
                     and self.grant is None and self.native_capture is None)
         stopped_id = self.generation
+        self.stop_fence.begin(stopped_id)
         self.closed = True
         self.generation = None
         self.private_ice_sid = None
@@ -265,20 +266,10 @@ class ScreenWorker:
         bridge, self.bridge = self.bridge, None
         grant, self.grant = self.grant, None
         native, self.native_capture = self.native_capture, None
-        try:
-            if native:
-                native.close()
-        finally:
-            if pc:
-                await pc.close()
-            if bridge:
-                bridge.close()
-            if grant:
-                await grant.close()
+        await self.stop_fence.close(native, pc, bridge, grant)
         if stopped_id is not None:
             self.last_stopped_id = stopped_id
         return True
-
     async def expire(self, sid):
         while self.current(sid):
             remaining = self.lease.remaining()
@@ -287,11 +278,9 @@ class ScreenWorker:
             await asyncio.sleep(min(remaining, 2))
         if self.generation == sid:
             await self.stop(sid)
-
     async def monitor_grant(self, sid, grant):
         await grant.closed_event.wait()
         await self.stop(sid)
-
     async def monitor_native_permission(self, sid):
         while self.current(sid):
             await asyncio.sleep(2)
@@ -305,19 +294,23 @@ class ScreenWorker:
     async def offer(self, sid, sdp, profile=None, input_control=False):
         if type(input_control) is not bool:
             raise ValueError("invalid_input_consent")
-        if profile is not None:
-            from video_profiles import video_profile
-            video_profile(profile)
-            self.video_profile = profile
-        if self.generation is not None or self.peer is not None:
+        if self.stop_fence.blocked or self.generation is not None or self.peer is not None:
             raise ValueError("screen_busy")
         if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
             raise ValueError("invalid_session")
-        if not isinstance(sdp, str) or len(sdp.encode()) > MAX_SDP:
+        if not isinstance(sdp, str) or not 100 <= len(sdp) <= MAX_SDP or re.search(r"[^\x09\x0a\x0d\x20-\x7e]", sdp):
             raise ValueError("invalid_sdp")
-        media = [line for line in sdp.splitlines() if line.startswith("m=")]
-        if len(media) != 1 or not media[0].startswith("m=video "):
+        lines = sdp.replace("\r\n", "\n").split("\n")
+        media = [line.split() for line in lines if line.startswith("m=")]
+        directions = [line for line in lines if line in ("a=recvonly", "a=sendonly", "a=sendrecv", "a=inactive")]
+        if (lines[0] != "v=0" or "\r" in "".join(lines) or len(media) != 1
+                or len(media[0]) < 4 or media[0][0] != "m=video" or media[0][2] != "UDP/TLS/RTP/SAVPF"
+                or directions != ["a=recvonly"] or not any(re.fullmatch(r"a=fingerprint:sha-256 (?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}", line) for line in lines)
+                or not all(any(line.startswith(prefix) and len(line) > len(prefix) for line in lines) for prefix in ("a=ice-ufrag:", "a=ice-pwd:"))):
             raise ValueError("view_only_video_required")
+        if profile is not None:
+            video_profile(profile)
+            self.video_profile = profile
         if self.private_ice_sid is not None:
             if self.private_ice_sid != sid:
                 raise ValueError("invalid_private_ice_session")
@@ -332,19 +325,20 @@ class ScreenWorker:
         self.last_stopped_id = None
         self.closed = False
         self.lease = ViewerLease(sid, idle_seconds=NEGOTIATION_SECONDS)
-        pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=ice_servers))
-        self.peer = pc
-
-        @pc.on("connectionstatechange")
-        async def connection_changed():
-            if pc.connectionState in ("failed", "closed") and self.generation == sid:
-                await self.stop(sid)
-
-        cursor_embedded = False
-        embed_pointer = not (input_control and "a=x-remcp-client-cursor:1" in sdp.splitlines())
+        lease = self.lease
         try:
+            pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=ice_servers))
+            self.peer = pc
+
+            @pc.on("connectionstatechange")
+            async def connection_changed():
+                if pc.connectionState in ("failed", "closed") and self.peer is pc and self.lease is lease:
+                    await self.stop(sid)
+
+            cursor_embedded = False
+            embed_pointer = not (input_control and "a=x-remcp-client-cursor:1" in sdp.splitlines())
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
-            if not self.current(sid):
+            if self.lease is not lease or not self.current(sid):
                 raise ValueError("session_cancelled")
             if self.source == "synthetic":
                 track = SyntheticVideoTrack()
@@ -364,7 +358,7 @@ class ScreenWorker:
                              else None)
                     if store:
                         async with store.exclusive():
-                            if not self.current(sid):
+                            if self.lease is not lease or not self.current(sid):
                                 raise ValueError("session_cancelled")
                             def store_replacement(token):
                                 if token:
@@ -380,7 +374,7 @@ class ScreenWorker:
                         grant = ScreenCastGrant(cursor_embedded=cursor_embedded)
                         self.grant = grant
                         fd, node_id, serial = await grant.start()
-                    if not self.current(sid):
+                    if self.lease is not lease or not self.current(sid):
                         raise ValueError("session_cancelled")
                     self.bridge = GstFrameBridge(fd=fd,node_id=node_id,serial=serial,
                                                  video_profile=self.video_profile)
@@ -390,10 +384,12 @@ class ScreenWorker:
                                                  video_profile=self.video_profile)
                 self.bridge.start()
                 track = GstVideoTrack(self.bridge)
-            pc.addTrack(track)
+            configure_video_bitrate(self.video_profile)
+            sender = pc.addTrack(track)
+            if hasattr(track, "qos"): track.qos.sender = sender
             description = await pc.createAnswer()
             await pc.setLocalDescription(description)
-            if not self.current(sid) or not self.lease.activate(sid):
+            if self.lease is not lease or not self.current(sid) or not lease.activate(sid):
                 raise ValueError("session_cancelled")
             self.guard_task = asyncio.create_task(self.expire(sid))
             if self.native_capture is not None:
@@ -404,7 +400,8 @@ class ScreenWorker:
             return {"ok": True, "type": "answer", "sessionId": sid,
                     "sdp": answer, "cursorEmbedded": cursor_embedded}
         except BaseException:
-            await self.stop(sid)
+            if self.lease is lease:
+                await self.stop(sid)
             raise
 
     async def handle(self, request):
@@ -423,9 +420,8 @@ class ScreenWorker:
                 self.set_private_ice(sid,request.get("config"))
                 result.update(ok=True,sessionId=sid)
             elif op == "heartbeat":
-                if not self.current(sid):
+                if not self.current(sid) or not self.lease.heartbeat(sid):
                     raise ValueError("unknown_or_expired_session")
-                self.lease.heartbeat(sid)
                 result.update(ok=True,sessionId=sid)
             elif op == "stop":
                 if not await self.stop(sid):
@@ -462,11 +458,14 @@ class ScreenWorker:
                 self.pending.add(task)
                 task.add_done_callback(self.pending.discard)
         finally:
-            await self.stop()
-            for task in self.pending:
-                task.cancel()
-            if self.pending:
-                await asyncio.gather(*self.pending,return_exceptions=True)
+            try:
+                await self.stop()
+            finally:
+                pending = tuple(self.pending)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending,return_exceptions=True)
 
 
 async def main():

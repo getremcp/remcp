@@ -413,12 +413,12 @@ export async function browserWait(args = {}) {
     const unsubscribers = [];
     if (condition === 'network_idle') {
       await session.send('Network.enable');
-      const markBusy = params => {
-        if (params?.requestId) inflight.add(params.requestId);
+      const markBusy = (params, sessionId = '') => {
+        if (params?.requestId) inflight.add(JSON.stringify([sessionId, params.requestId]));
         stableSince = Date.now();
       };
-      const markDone = params => {
-        if (params?.requestId) inflight.delete(params.requestId);
+      const markDone = (params, sessionId = '') => {
+        if (params?.requestId) inflight.delete(JSON.stringify([sessionId, params.requestId]));
         stableSince = Date.now();
       };
       unsubscribers.push(

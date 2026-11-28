@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.275 — 2026-11-26
+
+**Remote control session isolation and native video admission.**
+
+- Normalize SDR color metadata and reject incompatible native capture SDP before opening a screen stream.
+- Improve frame pacing and bounded remote-video quality handling.
+
+- Bind native input and heartbeat to the authenticated HPKE peer; reject hosted plaintext control and prevent stale Windows input acknowledgements.
+- Preserve independent verified remote sessions in background tabs while retaining explicit Connect, device approval and exact Stop.
+
 ## 0.2.274 — 2026-11-26
 
 **Persistent consent-bound Windows native input and adaptive remote video quality.**

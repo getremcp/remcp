@@ -15,7 +15,7 @@ import { countEvent, recordEvent } from '../telemetry.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
 
-import { MAX_BINARY_CHUNK_BYTES, MAX_INLINE_FILE_BYTES, READWRITE_NOFOLLOW, READ_NOFOLLOW, ensureDirectoryPath, openRegularFile, overwriteOpenFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
+import { MAX_BINARY_CHUNK_BYTES, MAX_INLINE_FILE_BYTES, READWRITE_NOFOLLOW, READ_NOFOLLOW, assertSnapshotEof, ensureDirectoryPath, openReadRegularFile, openRegularFile, overwriteOpenFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
 import { collectTree, confineAll, getPathInfo, readTextFile } from './files-read-traversal.mjs';
 import { copyTreeContents } from './files-archive-safety.mjs';
 
@@ -55,10 +55,10 @@ export async function writeFileTool(args) {
 
 // Binary transfer in both directions, in chunks: the relay carries MCP results, so a
 // large file is read as a sequence of base64 slices and written back the same way.
-export async function readBinaryTool(args) {
+export async function readBinaryTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
   let opened;
-  try { opened = await openRegularFile(absolute); }
+  try { opened = await openReadRegularFile(absolute); }
   catch (error) {
     if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
     throw error;
@@ -66,38 +66,64 @@ export async function readBinaryTool(args) {
   const { handle, info } = opened;
   const offset = Math.max(0, Number.isFinite(Number(args.offset_bytes)) ? Math.trunc(Number(args.offset_bytes)) : 0);
   const length = clampInteger(args.length_bytes, MAX_BINARY_CHUNK_BYTES, 1, MAX_BINARY_CHUNK_BYTES);
-  const start = Math.min(offset, info.size);
-  const end = Math.min(info.size, start + length);
   try {
-    const buffer = Buffer.alloc(end - start);
-    if (buffer.length) await handle.read(buffer, 0, buffer.length, start);
-    const renderPayload = lengthBytes => {
+    throwIfCancelled(extra.signal);
+    if (!Number.isSafeInteger(info.size) || info.size < 0) fail('Invalid file size for read_binary');
+    const start = Math.min(offset, info.size);
+    const requested = Math.min(info.size - start, length);
+    const name = displayPath(absolute);
+    const renderPayload = (lengthBytes, data = '') => {
       const actualEnd = start + lengthBytes;
       return JSON.stringify({
-        path: displayPath(absolute),
+        path: name,
         size: info.size,
         offsetBytes: start,
         lengthBytes,
         nextOffsetBytes: actualEnd < info.size ? actualEnd : null,
         complete: actualEnd >= info.size,
         encoding: 'base64',
-        data: buffer.subarray(0, lengthBytes).toString('base64'),
+        data,
       });
     };
-    let returnedLength = buffer.length;
-    let payload = renderPayload(returnedLength);
-    if (!fitsOutput(payload)) {
-      let low = 0;
-      let high = returnedLength;
+    // Base64 is ASCII and never needs JSON string escaping. Calculate the
+    // exact envelope without repeatedly encoding or allocating file contents.
+    const chooseLength = (maximum, limit) => {
+      const fits = n => Buffer.byteLength(JSON.stringify(renderPayload(n)), 'utf8') + 4 * Math.ceil(n / 3) <= limit;
+      if (fits(maximum)) return maximum;
+      let low = 0, high = maximum - 1;
       while (low < high) {
         const candidate = Math.ceil((low + high) / 2);
-        if (fitsOutput(renderPayload(candidate))) low = candidate;
+        if (fits(candidate)) low = candidate;
         else high = candidate - 1;
       }
-      returnedLength = low;
-      payload = renderPayload(returnedLength);
-      if (!fitsOutput(payload)) fail('Runtime output limit is too small to return read_binary metadata');
+      if (maximum && low === 0) fail('Runtime output limit is too small to return any read_binary data');
+      if (!fits(low)) fail('Runtime output limit is too small to return read_binary metadata');
+      return low;
+    };
+    const planned = chooseLength(requested, liveConfig('maxOutputBytes'));
+    const buffer = Buffer.alloc(planned);
+    let filled = 0;
+    while (filled < buffer.length) {
+      throwIfCancelled(extra.signal);
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
+      if (!Number.isSafeInteger(bytesRead) || bytesRead <= 0 || bytesRead > buffer.length - filled) {
+        fail('File changed or ended during read_binary; restart the transfer from a fresh file snapshot');
+      }
+      filled += bytesRead;
     }
+    throwIfCancelled(extra.signal);
+    if (start + requested === info.size) await assertSnapshotEof(handle, info.size);
+    throwIfCancelled(extra.signal);
+    const after = await handle.stat();
+    throwIfCancelled(extra.signal);
+    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) {
+      fail('File changed during read_binary; restart the transfer from a fresh file snapshot');
+    }
+    // A live limit can change during asynchronous reads; shrink again
+    // before encoding, never emit truncated JSON or a non-progressing page.
+    const returnedLength = chooseLength(buffer.length, liveConfig('maxOutputBytes'));
+    const payload = renderPayload(returnedLength, buffer.subarray(0, returnedLength).toString('base64'));
+    if (!fitsOutput(payload)) fail('Runtime output limit is too small to return read_binary data');
     return text(payload);
   } finally {
     await opened.close();
@@ -109,12 +135,23 @@ export async function writeBinaryTool(args) {
   const data = typeof args.data === 'string' ? args.data : fail('data must be a base64 string');
   const mode = String(args.mode || 'rewrite').toLowerCase();
   if (!['rewrite', 'append'].includes(mode)) fail('mode must be rewrite or append');
-  let buffer;
-  try {
-    buffer = Buffer.from(data.replace(/\s+/g, ''), 'base64');
-  } catch {
+  // Buffer.from(base64) silently ignores invalid symbols and trailing data.
+  // Validate syntax and canonical unused bits before changing the destination.
+  // Retain compatibility with whitespace, unpadded and URL-safe encodings.
+  const compact = data.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(compact)
+      || (/[+/]/.test(compact) && /[-_]/.test(compact))) {
     fail('data must be valid base64');
   }
+  const normalized = compact.replace(/-/g, '+').replace(/_/g, '/');
+  const unpadded = normalized.replace(/=+$/, '');
+  const padCount = normalized.length - unpadded.length;
+  const remainder = unpadded.length % 4;
+  if (remainder === 1 || (padCount && (normalized.length % 4 || padCount !== (4 - remainder) % 4))) {
+    fail('data must be valid base64');
+  }
+  const buffer = Buffer.from(unpadded, 'base64');
+  if (buffer.toString('base64').replace(/=+$/, '') !== unpadded) fail('data must be valid base64');
   if (buffer.length > runtimeConfig.maxWriteBytes) {
     countEvent('writeDenials');
     recordEvent('write_denied', { reason: 'size_limit' });
@@ -154,7 +191,7 @@ export async function editBlockTool(args) {
   const allowFuzzy = args.allow_fuzzy !== false;
   const dryRun = args.dry_run === true;
   const expected = Number.isInteger(Number(args.expected_replacements)) ? Math.max(1, Math.trunc(Number(args.expected_replacements))) : 1;
-  const { content, eol } = await readTextFile(absolute);
+  const { content, eol } = await readTextFile(absolute, { allowParentAlias:false });
   const occurrences = content.split(oldString).length - 1;
 
   const present = (updated, how) => {
@@ -201,7 +238,7 @@ export async function replaceLinesTool(args) {
   if (!Number.isInteger(endLine) || endLine < startLine) fail('end_line must be an integer greater than or equal to start_line');
   const content = typeof args.content === 'string' ? args.content : fail('content must be a string');
   const dryRun = args.dry_run === true;
-  const { content: original, eol } = await readTextFile(absolute);
+  const { content: original, eol } = await readTextFile(absolute, { allowParentAlias:false });
   const lines = splitLines(original);
   if (startLine > lines.length) fail(`${displayPath(absolute)} has ${lines.length} lines; start_line ${startLine} is past the end`);
   const endsWithNewline = /\n$/.test(original);

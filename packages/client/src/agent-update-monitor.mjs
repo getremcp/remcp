@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { PACKAGE_NAME, VERSION } from './version.mjs';
 import { isRuntimeSpecFor } from './runtime.mjs';
-import { recoveryTargetHeld, holdRecoveryTarget } from './windows-recovery-state.mjs';
+import { recoveryTargetHeld, holdRecoveryTarget, createWindowsBlockMarkerDetector } from './windows-recovery-state.mjs';
 import { fetchUpdateManifest } from './fetch-update-manifest.mjs';
 import { updateRolloutEligibility } from './agent-update-rollout.mjs';
 import { globalCliEntry, globalInstalledVersion, isNewer, restartToApplyUpdate, updateDecision } from './agent-update.mjs';
@@ -161,16 +161,13 @@ export function createAgentUpdateMonitor({ options, serverUrl, queueEvent, getRu
       let settled = false;
       let drainTimer;
       let payloadBlocked = false;
-      const blockedMarker = 'REMCP_WINDOWS_PAYLOAD_BLOCKED';
       // Each pipe is an independent stream. Scan the full incoming chunk
       // before retaining only enough overlap to detect a split marker.
       const forward = () => {
-        let tail = '';
+        const detect=createWindowsBlockMarkerDetector();
         return chunk => {
           const text = String(chunk);
-          const combined = tail + text;
-          if (combined.includes(blockedMarker)) payloadBlocked = true;
-          tail = combined.slice(-(blockedMarker.length - 1));
+          if(detect(text))payloadBlocked=true;
           const line = text.trim();
           if (line) console.error(`remcp update: ${line}`);
         };

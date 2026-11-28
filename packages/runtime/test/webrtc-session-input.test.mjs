@@ -248,3 +248,43 @@ test('agent limits pending operations before they enter the native queue',async(
  assert.equal(f.control.pending,16);
  release();await Promise.all([first,...rest]);assert.equal(f.control.pending,0);
 });
+
+test('peer binding is enforced before execution and again after asynchronous display discovery',async()=>{
+ const peer='a'.repeat(64),other='b'.repeat(64);
+ let unblock,entered;
+ const hold=new Promise(r=>{unblock=r;}),started=new Promise(r=>{entered=r;});
+ const f=fixture({display_inventory:async()=>{entered();await hold;return result([{primary:true,x:0,y:0,width:800,height:600}]);}});
+ f.set({controlPeer:peer});
+ const input={session_id:sid,input:{seq:1,kind:'pointer',op:'move',x:0,y:0}};
+ try{
+  await assert.rejects(f.control(input),/session unavailable/);
+  await assert.rejects(f.control(input,{nativeControlPeer:other}),/session unavailable/);
+  const pending=f.control(input,{nativeControlPeer:peer});
+  const rejected=assert.rejects(pending,/session ended/);
+  await started;f.set({controlPeer:other});unblock();await rejected;
+  assert.equal(f.calls.length,0);
+  f.set({epoch:'replacement'});
+  await f.control({session_id:sid,input:{seq:1,kind:'text',text:'new owner'}},{nativeControlPeer:other});
+  assert.equal(f.calls[0].text,'new owner');
+ }finally{unblock();}
+});
+
+test('Windows fast path rejects unbound peers and suppresses stale acknowledgements',async()=>{
+ const peer='a'.repeat(64),other='b'.repeat(64);
+ let state={sessionId:sid,epoch:'fast-peer',active:true,inputEnabled:true,stopping:false,controlPeer:peer};
+ let release,entered,dispatched=0;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ const control=createWebRtcSessionControl({state:()=>state,handlers:{},fastInput:{supports:()=>true,
+  async dispatch(){dispatched++;if(dispatched===1){entered();await gate;}},async close(){}}});
+ const move=seq=>({session_id:sid,input:{seq,kind:'pointer',op:'move',x:.5,y:.5}});
+ try{
+  await assert.rejects(control(move(1)),/session unavailable/);
+  await assert.rejects(control(move(1),{nativeControlPeer:other}),/session unavailable/);
+  const first=assert.rejects(control(move(1),{nativeControlPeer:peer}),/session ended/);
+  await started;
+  const queued=assert.rejects(control(move(2),{nativeControlPeer:peer}),/session unavailable/);
+  state={...state,controlPeer:other,epoch:'replacement'};release();await first;await queued;
+  assert.equal(dispatched,1);
+  await control(move(1),{nativeControlPeer:other});assert.equal(dispatched,2);
+ }finally{release();await control.retire();}
+});

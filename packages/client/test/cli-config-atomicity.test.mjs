@@ -46,32 +46,37 @@ test('telemetry still creates missing preference files and preserves existing fi
   assert.deepEqual(JSON.parse(fs.readFileSync(f.runtime)),{telemetryEnabled:false});
 });
 
-test('macOS profile and plist survive a partial write without replacing a profile symlink', t => {
-  const f=fixture(t);
-  const profile=path.join(f.dir,'.zshrc');
-  const profileTarget=path.join(f.dir,'profile');
-  const plist=path.join(f.dir,'Library','LaunchAgents','com.remcp.agent.plist');
-  fs.mkdirSync(path.dirname(plist),{recursive:true});
-  fs.writeFileSync(profileTarget,'# user profile\n',{mode:0o644});
-  // Native Windows runs the config tests; POSIX symlink and launchd fixture
-  // are meaningful on Linux and macOS.
-  if(process.platform==='win32') return t.skip('POSIX shell profile fixture');
-  fs.symlinkSync(profileTarget,profile);
-  fs.writeFileSync(plist,'previous plist');
-  const script=[
-    "import fs from 'node:fs';",
-    "const {ensureMacCliCommand,installMacService}=await import('./src/cli/service-macos.mjs');",
-    "const write=fs.writeFileSync; fs.writeFileSync=(file,data,options)=>{if(typeof file!=='number')return write(file,data,options);write(file,String(data).slice(0,4),options);throw new Error('fixture EIO');};",
-    "for(const call of [()=>ensureMacCliCommand({}, {cliPath:'/opt/remcp/remcp',nodePath:'/opt/node/bin/node'}),()=>installMacService('/opt/remcp/remcp')]){try{call();throw new Error('write unexpectedly succeeded');}catch(error){if(error.message!=='fixture EIO')throw error;}}",
-  ].join('\n');
-  const result=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',timeout:10000,
-    env:{...process.env,HOME:f.dir,REMCP_CONFIG_DIR:f.dir,NODE_ENV:'test',REMCP_TEST_PLATFORM:'darwin',REMCP_TEST_SHELL:'/bin/zsh'}});
-  assert.equal(result.status,0,result.stderr);
-  assert.equal(fs.readFileSync(profileTarget,'utf8'),'# user profile\n');
-  assert.equal(fs.readFileSync(plist,'utf8'),'previous plist');
-  assert.equal(fs.lstatSync(profile).isSymbolicLink(),true);
-  assert.equal(fs.statSync(profileTarget).mode & 0o777,0o644);
-});
+for (const profileMode of [0o600, 0o644]) {
+  test('macOS profile and plist survive a partial write without replacing a profile symlink (mode '+profileMode.toString(8)+')', t => {
+    const f=fixture(t);
+    const profile=path.join(f.dir,'.zshrc');
+    const profileTarget=path.join(f.dir,'profile');
+    const plist=path.join(f.dir,'Library','LaunchAgents','com.remcp.agent.plist');
+    fs.mkdirSync(path.dirname(plist),{recursive:true});
+    fs.writeFileSync(profileTarget,'# user profile\n',{mode:0o600});
+    // Native Windows runs the config tests; POSIX symlink and launchd fixture
+    // are meaningful on Linux and macOS.
+    if(process.platform==='win32') return t.skip('POSIX shell profile fixture');
+    // The fixture is private; set its existing mode independently of the caller's umask.
+    fs.chmodSync(profileTarget,profileMode);
+    assert.equal(fs.statSync(profileTarget).mode & 0o777,profileMode);
+    fs.symlinkSync(profileTarget,profile);
+    fs.writeFileSync(plist,'previous plist');
+    const script=[
+      "import fs from 'node:fs';",
+      "const {ensureMacCliCommand,installMacService}=await import('./src/cli/service-macos.mjs');",
+      "const write=fs.writeFileSync; fs.writeFileSync=(file,data,options)=>{if(typeof file!=='number')return write(file,data,options);write(file,String(data).slice(0,4),options);throw new Error('fixture EIO');};",
+      "for(const call of [()=>ensureMacCliCommand({}, {cliPath:'/opt/remcp/remcp',nodePath:'/opt/node/bin/node'}),()=>installMacService('/opt/remcp/remcp')]){try{call();throw new Error('write unexpectedly succeeded');}catch(error){if(error.message!=='fixture EIO')throw error;}}",
+    ].join('\n');
+    const result=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',timeout:10000,
+      env:{...process.env,HOME:f.dir,REMCP_CONFIG_DIR:f.dir,NODE_ENV:'test',REMCP_TEST_PLATFORM:'darwin',REMCP_TEST_SHELL:'/bin/zsh'}});
+    assert.equal(result.status,0,result.stderr);
+    assert.equal(fs.readFileSync(profileTarget,'utf8'),'# user profile\n');
+    assert.equal(fs.readFileSync(plist,'utf8'),'previous plist');
+    assert.equal(fs.lstatSync(profile).isSymbolicLink(),true);
+    assert.equal(fs.statSync(profileTarget).mode & 0o777,profileMode);
+  });
+}
 
 test('newer schema with an unfamiliar runtime permits local metadata and preferences without execution', t => {
   const f=fixture(t);

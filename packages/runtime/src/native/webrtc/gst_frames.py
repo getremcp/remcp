@@ -5,7 +5,6 @@ PyAV. Supports a synthetic test pattern; a real PipeWire source is accepted
 only as an fd and node granted by XDG ScreenCast portal.
 """
 import asyncio
-import time
 from fractions import Fraction
 
 import gi
@@ -13,7 +12,7 @@ gi.require_version("Gst", "1.0")
 from gi.repository import Gst
 from av import VideoFrame
 
-from video_profiles import VIDEO_PROFILES
+from video_profiles import VIDEO_PROFILES, CaptureClock, prepare_screen_frame, ScreenQoS
 WIDTH, HEIGHT, FPS = VIDEO_PROFILES["balanced"]
 FRAME_BYTES = WIDTH * HEIGHT * 3
 Gst.init(None)
@@ -131,17 +130,30 @@ class GstVideoTrack:
 
     def __new__(cls, bridge):
         from aiortc import VideoStreamTrack
+        from aiortc.mediastreams import MediaStreamError
 
         class Track(VideoStreamTrack):
             def __init__(self):
                 super().__init__()
-                self.started = time.monotonic()
+                self.clock = CaptureClock()
+                from av.video.reformatter import VideoReformatter
+                self.reformatter = VideoReformatter()
                 self.bridge = bridge
+                self.qos = ScreenQoS(bridge.fps, bridge.width, bridge.height)
 
             async def recv(self):
+                await self.qos.pace()
+                if self.readyState != "live" or not self.bridge._running:
+                    raise MediaStreamError
                 frame = await self.bridge.get_frame()
-                frame.pts = int((time.monotonic() - self.started) * 90000)
+                frame.pts = self.clock.next()
                 frame.time_base = Fraction(1, 90000)
-                return frame
+                width, height, _fps = self.qos.budget
+                result = await asyncio.to_thread(prepare_screen_frame, frame,
+                                                 width, height,
+                                                 self.reformatter)
+                if self.readyState != "live" or not self.bridge._running:
+                    raise MediaStreamError
+                return result
 
         return Track()

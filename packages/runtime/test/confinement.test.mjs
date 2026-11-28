@@ -79,3 +79,12 @@ test('archive creation refuses descendant symlinks instead of dereferencing them
   assert.equal(isError(result), true);
   assert.match(body(result), /symbolic links/i);
 });
+
+test('explicit image, binary and hash reads cannot resolve a parent alias outside allowedRoots',async()=>{
+  writeFileSync(join(outside,'secret.png'),Buffer.from('89504e470d0a1a0a','hex'));
+  for(const name of ['read_image','read_binary','hash_file']){
+    const result=await invokeTool(name,{path:join(inside,'escape','secret.png')});
+    assert.equal(isError(result),true,name);
+    assert.doesNotMatch(body(result),/iVBORw0KGgo=/);
+  }
+});

@@ -10,6 +10,7 @@ import time
 
 from aiortc import VideoStreamTrack
 import av
+from video_profiles import CaptureClock
 
 
 def x11_owner_display(env=None, uid=None):
@@ -62,7 +63,7 @@ class X11VideoTrack(VideoStreamTrack):
         self.capture = None
         self.region = None
         self.deadline = 0
-        self.pts = 0
+        self.clock = CaptureClock()
         self.closed = False
         try:
             self.pool.submit(self._open, factory, cursor_embedded).result(timeout=5)
@@ -108,8 +109,7 @@ class X11VideoTrack(VideoStreamTrack):
         frame = await asyncio.get_running_loop().run_in_executor(self.pool, self._grab)
         if self.closed:
             raise RuntimeError("x11_capture_stopped")
-        frame.pts, frame.time_base = self.pts, Fraction(1, 90000)
-        self.pts += 90000 // self.fps
+        frame.pts, frame.time_base = self.clock.next(), Fraction(1, 90000)
         return frame
 
     def _close(self):

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {callAgentRuntimeTool} from '../src/agent-media-ice.mjs';
 import {validateDeviceIce} from '../src/webrtc-device-ice-contract.mjs';
+const bindingCapability=()=>({experimental:{'remcp/native-control-peer':{version:1}}});
 const sid='aaaaaaaa-1111-4111-8111-111111111111';
 const config=()=>{const expiresAt=Math.floor(Date.now()/1000)+720;return {
  iceServers:[{urls:['turn:turn.remcp.site:3478?transport=tcp'],username:expiresAt+':'+'a'.repeat(32),credential:'A'.repeat(27)+'='}],
@@ -9,19 +10,19 @@ const config=()=>{const expiresAt=Math.floor(Date.now()/1000)+720;return {
 test('agent fetches ICE as itself and forwards only validated local metadata to media runtime',async()=>{
  let captured,request;
  const ice=config();
- const result=await callAgentRuntimeTool({mcp:{callTool:async(p)=>{captured=p;return 'ok';}},
+ const result=await callAgentRuntimeTool({mcp:{getServerCapabilities:bindingCapability,callTool:async(p)=>{captured=p;return 'ok';}},
   params:{name:'desktop_webrtc_offer',arguments:{session_id:sid},_meta:{'remcp/native-ice':{evil:true}}},
-  serverUrl:'https://remcp.site',deviceToken:'local-fixture-token',encrypted:true,
+  serverUrl:'https://remcp.site',deviceToken:'local-fixture-token',encrypted:true,encryptedPeer:'a'.repeat(64),
   fetchFn:async(url,options)=>{request={url:String(url),...options};return Response.json(ice);}});
  assert.equal(result,'ok');assert.equal(request.url,'https://remcp.site/api/agent-webrtc/native-ice');
  assert.equal(request.headers.Authorization,'Bearer local-fixture-token');
  assert.equal(request.redirect,'error');
  assert.deepEqual(JSON.parse(request.body),{session_id:sid,encrypted:true});
- assert.deepEqual(captured._meta,{'remcp/native-ice':ice});
+ assert.deepEqual(captured._meta,{'remcp/native-ice':ice,'remcp/native-control-peer':'a'.repeat(64)});
 });
 test('ordinary calls cannot inject private metadata and never fetch TURN',async()=>{
  let captured;
- await callAgentRuntimeTool({mcp:{callTool:async p=>{captured=p;}},params:{
+ await callAgentRuntimeTool({mcp:{getServerCapabilities:bindingCapability,callTool:async p=>{captured=p;}},params:{
   name:'read_file',arguments:{path:'fixture'},_meta:{'remcp/native-ice':config()}},
   fetchFn:async()=>{throw Error('Must not fetch');}});
  assert.equal(Object.hasOwn(captured,'_meta'),false);
@@ -37,9 +38,9 @@ test('expired, private destination, duplicate and oversized ICE fail before capt
   const ice=config();mutate(ice);assert.throws(()=>validateDeviceIce(ice));
  }
  let calls=0;
- await assert.rejects(callAgentRuntimeTool({mcp:{callTool:async()=>{calls++;}},
+ await assert.rejects(callAgentRuntimeTool({mcp:{getServerCapabilities:bindingCapability,callTool:async()=>{calls++;}},
   params:{name:'desktop_webrtc_offer',arguments:{session_id:sid}},
-  serverUrl:'https://remcp.site',deviceToken:'fixture',encrypted:true,
+  serverUrl:'https://remcp.site',deviceToken:'fixture',encrypted:true,encryptedPeer:'a'.repeat(64),
   fetchFn:async()=>new Response('x'.repeat(4097))}),/Device TURN configuration unavailable/);
  assert.equal(calls,0);
 });
@@ -53,7 +54,7 @@ test('native ICE credential fetch refuses arbitrary URL schemes and embedded cre
    'http://remcp.site',
  ]){
    await assert.rejects(callAgentRuntimeTool({
-     mcp:{callTool:async()=>{toolCalls++;return 'should not dispatch';}},
+     mcp:{getServerCapabilities:bindingCapability,callTool:async()=>{toolCalls++;return 'should not dispatch';}},
      params:{name:'desktop_webrtc_offer',arguments:{session_id:sid}},
      serverUrl,deviceToken:'fixture-token',
      fetchFn:async()=>{outbound++;return Response.json(config());},
@@ -71,7 +72,7 @@ test('unavailable TURN endpoint cancels its HTTP error body before rejecting cap
   cancel(){cancelled=true;},
  });
  await assert.rejects(callAgentRuntimeTool({
-  mcp:{callTool:async()=>{dispatched++;}},
+  mcp:{getServerCapabilities:bindingCapability,callTool:async()=>{dispatched++;}},
   params:{name:'desktop_webrtc_offer',arguments:{session_id:sid}},
   serverUrl:'https://remcp.site',deviceToken:'synthetic-test-token',
   fetchFn:async()=>new Response(body,{status:503}),
@@ -87,7 +88,7 @@ test('cancelled desktop ICE preparation never starts capture if transport ignore
   if(alreadyAborted)controller.abort();
   let fetched=0,dispatched=0;
   await assert.rejects(callAgentRuntimeTool({
-   mcp:{callTool:async()=>{dispatched++;return 'should not start';}},
+   mcp:{getServerCapabilities:bindingCapability,callTool:async()=>{dispatched++;return 'should not start';}},
    params:{name:'desktop_webrtc_offer',arguments:{session_id:sid}},
    options:{signal:controller.signal},serverUrl:'https://remcp.site',
    deviceToken:'synthetic-test-token',
@@ -116,7 +117,7 @@ test('STOP during native ICE body read rejects late valid credentials',async()=>
   cancel:async()=>{},
  })}};
  await assert.rejects(callAgentRuntimeTool({
-  mcp:{callTool:async()=>{dispatched++;}},
+  mcp:{getServerCapabilities:bindingCapability,callTool:async()=>{dispatched++;}},
   params:{name:'desktop_webrtc_offer',arguments:{session_id:sid}},
   options:{signal:controller.signal},
   serverUrl:'https://remcp.site',deviceToken:'synthetic-test-token',
@@ -151,7 +152,7 @@ test('ICE expiry enforces exact maximum TTL and clock skew',()=>{
 
 test('recording admission refuses a duration outside the remote deadline before capture',async()=>{
   let dispatched=0;
-  const mcp={callTool:async()=>{dispatched++;return 'ok';}};
+  const mcp={getServerCapabilities:bindingCapability,callTool:async()=>{dispatched++;return 'ok';}};
   const call=(duration,timeout)=>callAgentRuntimeTool({mcp,
     params:{name:'record_screen',arguments:{duration_seconds:duration}},options:{timeout}});
   await assert.rejects(call(120,110000),/maximum 70 seconds/);
@@ -160,4 +161,53 @@ test('recording admission refuses a duration outside the remote deadline before 
   assert.equal(await call(70,110000),'ok');
   assert.equal(await call(120,160000),'ok');
   assert.equal(dispatched,2);
+});
+
+test('hosted plaintext cannot start a control capture or send native input even with forged metadata',async()=>{
+ let dispatched=0,ice=0;
+ const mcp={getServerCapabilities:bindingCapability,callTool:async()=>{dispatched++;}};
+ for(const params of [
+  {name:'desktop_webrtc_offer',arguments:{session_id:sid,input_control:true}},
+  {name:'desktop_webrtc_control',arguments:{session_id:sid,input:{seq:1,kind:'keyboard',shortcut:'Tab'}}}
+ ]){
+  await assert.rejects(callAgentRuntimeTool({mcp,params:{...params,_meta:{'remcp/native-control-peer':'a'.repeat(64)}},
+    fetchFn:async()=>{ice++;return Response.json(config());}}),/encrypted_desktop_control_required/);
+ }
+ assert.equal(dispatched,0);assert.equal(ice,0);
+ await callAgentRuntimeTool({mcp,params:{name:'desktop_webrtc_control',arguments:{session_id:sid}},encrypted:true,encryptedPeer:'a'.repeat(64)});
+ assert.equal(dispatched,1);
+});
+
+test('trusted HPKE peer is forwarded for desktop input, never taken from caller metadata',async()=>{
+ const peer='a'.repeat(64),forged='b'.repeat(64),received=[];
+ const mcp={getServerCapabilities:bindingCapability,callTool:async p=>{received.push(p);}};
+ const params={name:'desktop_webrtc_control',arguments:{session_id:sid,input:{seq:1}},
+  _meta:{'remcp/native-control-peer':forged}};
+ await callAgentRuntimeTool({mcp,params,encrypted:true,encryptedPeer:peer});
+ assert.deepEqual(received[0]._meta,{'remcp/native-control-peer':peer});
+ await assert.rejects(callAgentRuntimeTool({mcp,params}),/encrypted_desktop_control_required/);
+ await callAgentRuntimeTool({mcp,params:{...params,name:'desktop_webrtc_status'}});
+ assert.equal(received[1]._meta,undefined);
+ await assert.rejects(callAgentRuntimeTool({mcp,params,encrypted:true}),/encrypted desktop peer/);
+ await assert.rejects(callAgentRuntimeTool({mcp,params,encrypted:true,encryptedPeer:'invalid'}),/encrypted desktop peer/);
+ assert.equal(received.length,2);
+});
+
+test('encrypted desktop admission requires explicit peer-binding capability before any side effect',async()=>{
+ const peer='a'.repeat(64);
+ for(const capability of [undefined,{}, {experimental:{}},
+  {experimental:{'remcp/native-control-peer':{version:0}}},
+  {experimental:{'remcp/native-control-peer':{version:2}}},
+  {experimental:{'remcp/native-control-peer':{version:'1'}}}]){
+  let dispatched=0,fetched=0;
+  const mcp={getServerCapabilities:()=>capability,callTool:async()=>{dispatched++;}};
+  for(const name of ['desktop_webrtc_offer','desktop_webrtc_control','desktop_webrtc_heartbeat']){
+   await assert.rejects(callAgentRuntimeTool({mcp,params:{name,arguments:{session_id:sid,input_control:true}},
+    encrypted:true,encryptedPeer:peer,serverUrl:'https://remcp.site',deviceToken:'fixture',
+    fetchFn:async()=>{fetched++;return Response.json(config());}}),/peer binding.*required/i);
+  }
+  assert.equal(dispatched,0);assert.equal(fetched,0);
+  await callAgentRuntimeTool({mcp,params:{name:'desktop_webrtc_stop',arguments:{session_id:sid}},encrypted:true,encryptedPeer:peer});
+  assert.equal(dispatched,1,'authorized recovery Stop remains available');
+ }
 });

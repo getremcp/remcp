@@ -86,7 +86,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
     const params={name:request.params.name,arguments:request.params.arguments};
     const budget=options();
-    const result=await (invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget):mcp.callTool(params,budget));
+    const result=await (invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget,peer.fingerprint):mcp.callTool(params,budget));
     deadlineSignal.throwIfAborted();
     remaining();
     return result;

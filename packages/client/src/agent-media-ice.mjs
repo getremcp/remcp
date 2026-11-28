@@ -1,12 +1,27 @@
 // Fetch relay credentials as the paired device, then hand them to its private stdio runtime.
 import {validateDeviceIce} from './webrtc-device-ice-contract.mjs';
 import {normalizedServerUrl} from './agent-utilities.mjs';
-export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,deviceToken,encrypted=false,fetchFn=fetch}){
+export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,deviceToken,encrypted=false,encryptedPeer,fetchFn=fetch}){
   const safe={name:params?.name,arguments:params?.arguments};
   // The local tool supports 120 seconds, but a remote call must leave
   // room for startup, container finalization and returning its result.
   // Do not silently shorten a recording or start one that cannot fit.
   options.signal?.throwIfAborted();
+  // The hosted relay is not an end-to-end control channel. Local stdio
+  // clients still use the native runtime directly; remote agent requests
+  // may only start input or issue input through authenticated HPKE.
+  if(!encrypted&&(safe.name==='desktop_webrtc_control'||
+      (safe.name==='desktop_webrtc_offer'&&safe.arguments?.input_control===true)))
+    throw Error('encrypted_desktop_control_required');
+  // The fingerprint comes only from the locally authenticated HPKE endpoint.
+  // Never copy caller metadata, even on an already authenticated TLS call.
+  if(encrypted&&['desktop_webrtc_offer','desktop_webrtc_control','desktop_webrtc_heartbeat'].includes(safe.name)){
+    if(typeof encryptedPeer!=='string'||!/^[a-f0-9]{64}$/.test(encryptedPeer))
+      throw Error('Invalid encrypted desktop peer');
+    if(mcp.getServerCapabilities?.()?.experimental?.['remcp/native-control-peer']?.version!==1)
+      throw Error('Native desktop peer binding is required; update the local runtime');
+    safe._meta={'remcp/native-control-peer':encryptedPeer};
+  }
   if(safe.name==='record_screen'&&Number.isFinite(options.timeout)){
     const raw=Number(safe.arguments?.duration_seconds);
     const seconds=Number.isFinite(raw)?Math.min(120,Math.max(1,Math.trunc(raw))):5;
@@ -48,7 +63,7 @@ export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,devi
       // A session can be cancelled while credentials are read or validated.
       signal.throwIfAborted();
     }catch{throw Error('Device TURN configuration unavailable; retry before starting capture');}
-    safe._meta={'remcp/native-ice':config};
+    safe._meta={...safe._meta,'remcp/native-ice':config};
   }
   // Caller-provided metadata is always stripped, including for non-media calls.
   return mcp.callTool(safe,options);

@@ -8,10 +8,10 @@ test('aborting a navigation event waiter removes its listener and timer', async 
   session.socket = { readyState: 1 };
   const controller = new AbortController();
   const awaited = session.waitFor('Page.loadEventFired', 5000, controller.signal);
-  assert.equal(session.waiters.get('Page.loadEventFired')?.length, 1);
+  assert.equal([...session.waiters.values()].flat().length, 1);
   controller.abort();
   await assert.rejects(awaited, /aborted/i);
-  assert.equal(session.waiters.has('Page.loadEventFired'), false);
+  assert.equal(session.waiters.size, 0);
   session.close();
 });
 
@@ -25,10 +25,10 @@ test('cancelling one waiter does not interrupt a different pending waiter', asyn
   const second = session.waitFor('Page.loadEventFired', 5000, secondController.signal);
   firstController.abort();
   await assert.rejects(first, /aborted/);
-  assert.equal(session.waiters.get('Page.loadEventFired')?.length, 1);
+  assert.equal([...session.waiters.values()].flat().length, 1);
   session.onMessage({data:JSON.stringify({method:'Page.loadEventFired',params:{timestamp:123}})});
   assert.deepEqual(await second, {timestamp:123});
-  assert.equal(session.waiters.has('Page.loadEventFired'), false);
+  assert.equal(session.waiters.size, 0);
 });
 
 test('already aborted signal does not install CDP waiters', async () => {

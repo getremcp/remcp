@@ -11,6 +11,7 @@ import * as windows from './desktop-windows.mjs';
 import { windowsDesktopSessionStatus } from './desktop-windows-session.mjs';
 import { browserAction, browserCapabilityAvailable, browserSnapshot } from './browser.mjs';
 import { probeBrowserReadiness } from './browser-readiness.mjs';
+import { desktopNodeWindowTitle, matchActiveDesktopWindow, selectActiveDesktopNode } from './desktop-window-match.mjs';
 import { findOcrText, ocrImage } from './ocr.mjs';
 
 
@@ -116,85 +117,41 @@ export async function computerSnapshot(args = {}, {
   const clipboardOk = desktopAvailable && clipboardResult.status === 'fulfilled' && clipboardResult.value?.isError !== true && Boolean(clipboardResult.value);
   const clipText = clipboardOk ? clipboardResult.value.content?.[0]?.text || '' : '';
   const uiNodes = Array.isArray(ui?.nodes) ? ui.nodes : Array.isArray(ui) ? ui : [];
-  const focusedNodes = uiNodes.filter(node => node.focused === true);
-  const focusScore = node => {
-    const app = String(node.app || '').toLowerCase();
-    const windowName = String(node.window || '').trim();
-    const role = String(node.role || '').toLowerCase();
-    let score = 0;
-    if (windowName) score += 100;
-    if (app && app !== 'gnome-shell') score += 40;
-    if (node.name) score += 15;
-    if (!['window','filler','panel'].includes(role)) score += 15;
-    if (Number(node.width) >= 100 && Number(node.height) >= 100) score += 10;
-    if (/desktop icons/i.test(windowName)) score -= 80;
-    if (app === 'gnome-shell' && !windowName) score -= 120;
-    return score;
-  };
-  const focusedNode = focusedNodes.sort((a, b) => focusScore(b) - focusScore(a))[0] || null;
-  const activeTopLevel = uiNodes.find(node =>
-    node.active === true
-    && /frame|window|dialog/i.test(String(node.role || ''))
-    && String(node.window || node.name || '').trim()
-    && !/desktop icons/i.test(String(node.window || node.name || ''))
-  ) || null;
-  const activeNode = activeTopLevel
-    || focusedNode
-    || uiNodes.find(node => /frame|window|dialog/i.test(String(node.role || '')) && String(node.window || node.name || '').trim())
-    || uiNodes[0]
-    || null;
+  const activeNode = selectActiveDesktopNode(uiNodes);
   const windowRows = Array.isArray(windows) ? windows : [];
-  const activeWindow = activeNode ? windowRows.find(row => {
-    const activePid = Number(activeNode.pid);
-    const rowPid = Number(row.pid);
-    const wantedTitle = String(activeNode.window || activeNode.name || '').trim().toLowerCase();
-    const rowTitle = String(row.title || '').trim().toLowerCase();
-    const pidMatch = activePid > 0 && rowPid > 0 && rowPid === activePid;
-    // XWayland/WM enumeration can report pid=0 while AT-SPI still exposes the real application PID.
-    // A strong top-level title match is the safe fallback for joining those two views.
-    const titleMatch = Boolean(wantedTitle && rowTitle && (rowTitle === wantedTitle || rowTitle.includes(wantedTitle) || wantedTitle.includes(rowTitle)));
-    return (pidMatch || titleMatch) && (!wantedTitle || titleMatch || pidMatch);
-  }) || null : null;
+  const activeWindow = matchActiveDesktopWindow(windowRows, activeNode);
   const activeApp = activeNode ? {
     pid: Number(activeNode.pid) || activeWindow?.pid || null,
     app: activeNode.app || activeWindow?.app || null,
-    window: activeNode.window || activeWindow?.title || null,
+    window: desktopNodeWindowTitle(activeNode) || activeWindow?.title || null,
   } : null;
 
-  const activeLabel = [activeApp?.app, activeApp?.window, activeWindow?.app, activeWindow?.title].filter(Boolean).join(' ');
+  const browserApp = [activeApp?.app, activeWindow?.app].filter(Boolean).join(' ');
+  const browserTitle = activeApp?.window || activeWindow?.title;
+  const activeBrowser = /(?:^|[\s/\\._-])(?:chrome|chromium|edge|msedge|brave)(?=$|[\s/\\._-])/i.test(browserApp)
+    || (!browserApp && /\s+[-—]\s+(?:Google Chrome|Chromium|Microsoft Edge|Brave)(?: Browser)?$/i.test(browserTitle || ''));
   const browserRequested = !readinessOnly && (args.include_browser === true
-    || (args.include_browser !== false && /chrome|chromium|edge|brave/i.test(activeLabel)));
+    || (args.include_browser !== false && activeBrowser));
   const readiness = args.browser_readiness === true && readinessResult.status === 'fulfilled'
     ? objectRecord(readinessResult.value) : null;
   let browser = null;
   let browserError = null;
   if (browserRequested && (readiness ? readiness.ready : await browserCapabilityAvailable(undefined, 400))) {
-    const hint = browserTitleHint(activeWindow);
+    const hint = activeBrowser ? browserTitleHint({ title:browserTitle }) : null;
     try {
+      if (activeBrowser && !hint) throw new Error('Active browser title is unavailable. Use browser_tabs to select a target_id or native ui_snapshot/ui_find.');
       const browserResult = await browserSnapshot({
         ...(hint ? { title:hint } : {}),
         max_nodes:clamp(args.browser_max_nodes, 500, 1, 2000),
         timeout_ms:3000,
-      });
+      }, { requireUnique:true });
       if (browserResult?.isError === true) throw new Error(toolResultMessage(browserResult));
       browser = objectRecord(resultValue(browserResult));
       if (!browser) throw new Error('browser snapshot returned an invalid result shape');
     } catch (error) {
-      if (hint) {
-        try {
-          const fallbackResult = await browserSnapshot({
-            max_nodes:clamp(args.browser_max_nodes, 500, 1, 2000),
-            timeout_ms:3000,
-          });
-          if (fallbackResult?.isError === true) throw new Error(toolResultMessage(fallbackResult));
-          browser = objectRecord(resultValue(fallbackResult));
-          if (!browser) throw new Error('browser snapshot returned an invalid result shape');
-        } catch (fallbackError) {
-          browserError = String(fallbackError?.message || fallbackError);
-        }
-      } else {
-        browserError = String(error?.message || error);
-      }
+      // Preserve the native snapshot and report the failure. Never replace a
+      // scoped desktop view with an unrelated CDP page.
+      browserError = String(error?.message || error);
     }
   }
 

@@ -165,3 +165,24 @@ test('timeout preserves the final observed URL and keeps the response bounded',a
   assert.ok(probes>=1 && probes<=4);
   assert.equal(fixture.expressions.filter(x=>x==='location.href').length,2);
 });
+
+test('network idle does not confuse identical request IDs from different targets',async t=>{
+  const url='https://93.184.215.14/idle';
+  const observers=new Map();
+  let first=true;
+  const fixture=cachedTarget(t,expression=>{
+    if(expression==='location.href')return url;
+    if(first){
+      first=false;
+      observers.get('Network.requestWillBeSent')({requestId:'same'},'');
+      observers.get('Network.requestWillBeSent')({requestId:'same'},'child');
+      observers.get('Network.loadingFinished')({requestId:'same'},'child');
+    }
+    return {url,ready:'complete',resources:0};
+  });
+  fixture.session.observe=(method,fn)=>{observers.set(method,fn);return ()=>observers.delete(method);};
+  const result=await browserWait({endpoint:fixture.endpoint,target_id:fixture.id,
+    condition:'network_idle',timeout_ms:300,poll_ms:50,idle_ms:100});
+  assert.equal(result.structuredContent.matched,false);
+  assert.equal(result.structuredContent.inflight,1);
+});
