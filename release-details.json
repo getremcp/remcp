@@ -1,16 +1,7 @@
 {
-  "version": "0.2.275",
-  "title": "Remote control session isolation and native video admission.",
+  "version": "0.2.276",
+  "title": "Linux ScreenCast saved-consent recovery.",
   "changes": [
-    "Normalize SDR color metadata and reject incompatible native capture SDP before opening a screen stream.",
-    "Improve frame pacing and bounded remote-video quality handling.",
-    "Keep remote desktop session tabs independently controllable and fence stale input.",
-    "Clarify transport encryption and replay limitations in the security interface.",
-    "Independently verify Windows Authenticode evidence for legacy signed payloads while retaining the source-only release profile.",
-    "Bind native input and heartbeat to the authenticated HPKE peer; reject hosted plaintext control and prevent stale Windows input acknowledgements.",
-    "Preserve independent verified remote sessions in background tabs while retaining explicit Connect, device approval and exact Stop.",
-    "Retain Windows source compilation refusal through automatic update and owned-job recovery.",
-    "Avoid opening macOS System Settings or altering existing private file permissions during installation.",
-    "Harden TURN/TLS canary admission and native Stop host identity checks."
+    "Reject non-regular saved ScreenCast grant files without blocking the native worker; preserve owner-only and no-symlink validation."
   ]
 }

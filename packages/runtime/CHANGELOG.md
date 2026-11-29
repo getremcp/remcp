@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.276 — 2026-11-29
+
+**Linux ScreenCast saved-consent recovery.**
+
+- Reject non-regular saved ScreenCast grant files without blocking the native worker; preserve owner-only and no-symlink validation.
+
 ## 0.2.275 — 2026-11-26
 
 **Remote control session isolation and native video admission.**

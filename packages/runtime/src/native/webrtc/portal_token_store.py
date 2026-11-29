@@ -78,7 +78,9 @@ class PortalTokenStore:
     def load(self):
         self._check_directory()
         try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+            # Reject a non-regular file via fstat without blocking on a FIFO
+            # before that validation runs. Preserve the no-symlink check.
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return None
         try:
