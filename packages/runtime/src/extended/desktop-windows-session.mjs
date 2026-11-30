@@ -80,7 +80,11 @@ export async function assertWindowsInteractiveDesktop({
   const status = await probe();
   if (status?.available === true) return;
   const reason = status?.reason || 'session_probe_failed';
-  throw new Error(`Windows desktop unavailable (${reason}): sign in to an interactive Windows desktop before using native screen or input tools.`);
+  const confirmedUnavailable = status?.available === false && status?.status === 'unavailable';
+  const guidance = confirmedUnavailable
+    ? 'sign in to an interactive Windows desktop before using native screen or input tools.'
+    : 'could not verify the interactive Windows desktop; retry when the device is responsive. Native screen and input tools remain blocked until verification succeeds.';
+  throw new Error(`Windows desktop unavailable (${reason}): ${guidance}`);
 }
 
 export function guardWindowsDesktopTool(handler, options = {}) {

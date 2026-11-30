@@ -2,8 +2,9 @@
 
 > Generated from the actual primary /mcp production tool catalog.
 
-ReMCP publishes **178 individually defined MCP tools**: 87 runtime
-operations and 11 account/fleet operations. Every tool has its own name,
+ReMCP publishes **178 individually defined MCP tools**: 167 device-facing
+definitions and 11 account/fleet definitions. Device-facing tools represent
+87 of 93 native runtime operations. Every tool has its own name,
 closed input schema, output schema and operation-specific annotations. No grouped dispatcher
 or optional widget-only tool is advertised on this production profile.
 

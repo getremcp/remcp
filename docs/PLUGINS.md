@@ -14,7 +14,7 @@ You do **not** need to paste an MCP server URL, edit a manifest, clone the repos
 Shareable install guides:
 
 - All integrations and current status: <https://remcp.site/plugins>
-- [Complete tool reference](TOOLS.md): current production exposes 10 model-visible hosted definitions (8 device-facing façade tools + 2 account/fleet) covering all 83 granular runtime operations; explicitly re-enabling widgets adds 5 app-only UI helpers for 15 total definitions.
+- [Complete tool reference](TOOLS.md): current production exposes 178 independently named hosted tools (167 device-facing and 11 account/fleet); 87 of the 93 local runtime operations are represented, with multi-action families expanded. Device capability and authorization checks still apply.
 - ChatGPT plugin (direct): <https://chatgpt.com/plugins/plugin_asdk_app_6aaaba1295a4819195a4987e18e43428>
 - ChatGPT & Codex setup guide: <https://remcp.site/install/chatgpt>
 - Claude Code: <https://remcp.site/install/claude>

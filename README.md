@@ -257,7 +257,7 @@ For source-linked developer documentation alongside local computer access, combi
 with, [DesktopCommanderMCP](https://github.com/wonderwhy-er/DesktopCommanderMCP) or any other MCP
 server.
 
-**93 granular device operations, 10 hosted production definitions.** Current production advertises 8 device-facing façade tools plus 2 account/fleet tools, all model-visible. If custom widgets are explicitly re-enabled, discovery expands to 15 definitions by adding 5 app-only UI helpers. See the generated **[full tool reference](docs/TOOLS.md)** for every current façade and its operation list.
+**93 granular device operations, 178 hosted production definitions.** Current production advertises 167 device-facing definitions and 11 account/fleet definitions. The [full tool reference](docs/TOOLS.md) distinguishes standalone operations from the local runtime and legacy compact profile.
 
 **Device runtime surface:**
 
@@ -277,7 +277,7 @@ server.
 | Diagnostics | `service`, `event_log`, `network`, `installed_apps`, `environment`, `audio`, `power_action`, `record_screen` |
 | Documents | `read_document`, `edit_spreadsheet`, `edit_document`, `pdf_action` |
 
-The hosted ReMCP endpoint currently advertises **10 model-visible tools** with `REMCP_CUSTOM_WIDGETS_ENABLED=false`; no app-only render/save/refresh helpers or `structuredContent.preview` references are exposed. The compact surface routes to all 93 granular runtime operations, and 101 compatibility names remain callable for cached clients without inflating discovery for new models. If widgets are explicitly re-enabled later, the hosted catalog expands to 15 definitions and 106 compatibility names. Each online device returned by `list_devices` reports its live supported subset, and unavailable operations fail closed.
+The hosted ReMCP endpoint publishes **178 individually named MCP tools** (167 device-facing and 11 account/fleet), with custom widgets disabled. These represent 87 of the 93 native runtime operations, including expanded action families. The table above lists native runtime families; hosted clients must use the exact names and closed schemas in [the public tool reference](docs/TOOLS.md), not hidden legacy action selectors. Each paired device reports its live supported subset, and unavailable operations fail closed.
 
 ### Tool selection for AI agents
 
@@ -285,15 +285,15 @@ ReMCP publishes selection-oriented descriptions and ships the same decision tree
 
 `native Accessibility/UI Automation → browser DOM/CDP → OCR → coordinates`
 
-- Start unfamiliar desktop work with `computer_snapshot`; use `ui_snapshot/ui_find/ui_action` for native apps.
-- For Chromium page content use `browser_navigate action=new_tab` when needed, then `browser_snapshot/browser_find/browser_action/browser_wait` instead of desktop coordinates.
-- Use `type_text` for normal Unicode text in native/focused controls, `browser_action` for Chromium page DOM text, and `keyboard` for shortcuts/navigation keys.
-- Use `pointer` only when semantic actions cannot express the task; prefer element ids for `drag_drop`. GNOME Wayland drag uses the consent-backed Remote Desktop portal rather than unreliable XTEST drag.
+- Start unfamiliar desktop work with `computer_snapshot`; use `ui_snapshot`, `ui_find` and the specific `ui_*` action for native apps.
+- For Chromium page content use `browser_new_tab` when needed, then `browser_snapshot`, `browser_find`, the specific `browser_*` action and `browser_wait` instead of desktop coordinates.
+- Use `type_text` for normal Unicode text in native/focused controls, `browser_type` for Chromium page DOM text, and `keyboard` for shortcuts/navigation keys.
+- Use the specific `pointer_*` tool only when semantic actions cannot express the task; prefer element ids for `drag_drop`. GNOME Wayland drag uses the consent-backed Remote Desktop portal rather than unreliable XTEST drag.
 - Use `wait_for_ui` / `browser_wait` instead of fixed sleeps.
 - Use `screenshot_region` for targeted visual proof and `record_screen` only for motion/timing.
 - Use structured document tools instead of automating Office when the request is about file content.
 
-All 40 computer/browser/diagnostic/document tools declare closed top-level input schemas, parameter descriptions, structured output schemas, and MCP read-only/destructive/idempotent/open-world hints.
+The published computer/browser/diagnostic/document tools declare closed top-level input schemas, parameter descriptions, structured output schemas, and MCP read-only/destructive/idempotent/open-world hints.
 
 **Why the tool list looks different from other computer-control servers.** Security-sensitive
 configuration remains deliberately narrow, and everything else the alternatives can do has an

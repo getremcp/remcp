@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.277 — 2026-11-30
+
+**Clarify unverified Windows desktop sessions.**
+
+- Distinguish an unavailable interactive desktop from an inconclusive session probe, keeping native screen and input operations blocked until verification succeeds.
+
 ## 0.2.276 — 2026-11-29
 
 **Linux ScreenCast saved-consent recovery.**

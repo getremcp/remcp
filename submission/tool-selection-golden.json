@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "purpose": "Golden prompt set for ReMCP tool-selection regression testing in ChatGPT Developer mode. Record actual selected tools and compare with expected sequences before releases.",
+  "version": 3,
+  "purpose": "Golden prompt set for ReMCP tool-selection regression testing against the standalone public MCP profile in ChatGPT and other AI hosts. Use an isolated test account/device fixture, never a personal or production workstation.",
   "categories": [
     "direct",
     "indirect",
@@ -18,18 +18,30 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_snapshot"
+            "tool": "ui_snapshot"
           }
         ],
         "must_not_call": [
           {
-            "tool": "view_image",
-            "operation": "take_screenshot"
+            "tool": "take_screenshot"
           },
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
+          },
+          {
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
           }
         ]
       },
@@ -46,34 +58,75 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_tabs"
+            "tool": "browser_tabs"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_find"
+            "tool": "browser_find"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_action"
+            "tool": "browser_click"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_wait"
+            "tool": "browser_wait"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_action"
+            "tool": "pointer_click"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_evaluate"
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
+          },
+          {
+            "tool": "ui_click"
+          },
+          {
+            "tool": "ui_invoke"
+          },
+          {
+            "tool": "ui_focus"
+          },
+          {
+            "tool": "ui_set_value"
+          },
+          {
+            "tool": "ui_select"
+          },
+          {
+            "tool": "ui_toggle"
+          },
+          {
+            "tool": "ui_expand"
+          },
+          {
+            "tool": "ui_collapse"
+          },
+          {
+            "tool": "ui_scroll_into_view"
+          },
+          {
+            "tool": "ui_set_range_value"
+          },
+          {
+            "tool": "ui_add_to_selection"
+          },
+          {
+            "tool": "ui_remove_from_selection"
+          },
+          {
+            "tool": "browser_evaluate"
           }
         ]
       },
@@ -90,18 +143,24 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "type_text"
+            "tool": "type_text",
+            "arguments": {
+              "text": "Zażółć gęślą jaźń 👋"
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "keyboard"
+            "tool": "keyboard"
           },
           {
-            "tool": "control_computer",
-            "operation": "clipboard"
+            "tool": "clipboard_read"
+          },
+          {
+            "tool": "clipboard_write"
+          },
+          {
+            "tool": "clipboard_clear"
           }
         ]
       },
@@ -118,14 +177,12 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "keyboard"
+            "tool": "keyboard"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "type_text"
+            "tool": "type_text"
           }
         ]
       },
@@ -142,18 +199,85 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_click",
+            "arguments": {
+              "x": 640,
+              "y": 420
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "ui_action"
+            "tool": "ui_click"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_action"
+            "tool": "ui_invoke"
+          },
+          {
+            "tool": "ui_focus"
+          },
+          {
+            "tool": "ui_set_value"
+          },
+          {
+            "tool": "ui_select"
+          },
+          {
+            "tool": "ui_toggle"
+          },
+          {
+            "tool": "ui_expand"
+          },
+          {
+            "tool": "ui_collapse"
+          },
+          {
+            "tool": "ui_scroll_into_view"
+          },
+          {
+            "tool": "ui_set_range_value"
+          },
+          {
+            "tool": "ui_add_to_selection"
+          },
+          {
+            "tool": "ui_remove_from_selection"
+          },
+          {
+            "tool": "browser_click"
+          },
+          {
+            "tool": "browser_focus"
+          },
+          {
+            "tool": "browser_type"
+          },
+          {
+            "tool": "browser_set_value"
+          },
+          {
+            "tool": "browser_select"
+          },
+          {
+            "tool": "browser_scroll"
+          },
+          {
+            "tool": "browser_scroll_into_view"
+          },
+          {
+            "tool": "browser_upload"
+          },
+          {
+            "tool": "browser_press"
+          },
+          {
+            "tool": "browser_set_viewport"
+          },
+          {
+            "tool": "browser_fill_form"
+          },
+          {
+            "tool": "browser_workflow"
           }
         ]
       },
@@ -170,18 +294,30 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_find"
+            "tool": "ui_find"
           },
           {
-            "tool": "control_computer",
-            "operation": "drag_drop"
+            "tool": "drag_drop"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
+          },
+          {
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
           }
         ]
       },
@@ -198,18 +334,30 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "list_windows"
+            "tool": "list_windows"
           },
           {
-            "tool": "control_computer",
-            "operation": "window_action"
+            "tool": "window_maximize"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
+          },
+          {
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
           }
         ]
       },
@@ -226,25 +374,35 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_navigate"
+            "tool": "browser_new_tab",
+            "arguments": {
+              "url": "https://example.com"
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "keyboard"
+            "tool": "keyboard"
           },
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
+          },
+          {
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
           }
-        ],
-        "arguments": {
-          "control_browser/browser_navigate": {
-            "action": "new_tab"
-          }
-        }
+        ]
       },
       "rationale": "new_tab bootstraps CDP even when no page target exists."
     },
@@ -264,8 +422,7 @@
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "open_path"
+            "tool": "open_path"
           },
           {
             "tool": "render_file_preview"
@@ -285,14 +442,12 @@
             "tool": "list_devices"
           },
           {
-            "tool": "view_image",
-            "operation": "take_screenshot"
+            "tool": "take_screenshot"
           }
         ],
         "must_not_call": [
           {
-            "tool": "manage_files",
-            "operation": "read_binary"
+            "tool": "read_binary"
           },
           {
             "tool": "render_image_preview"
@@ -312,8 +467,7 @@
             "tool": "list_devices"
           },
           {
-            "tool": "run_terminal",
-            "operation": "start_process"
+            "tool": "start_process"
           }
         ],
         "must_not_call": [
@@ -335,14 +489,12 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "computer_snapshot"
+            "tool": "computer_snapshot"
           }
         ],
         "must_not_call": [
           {
-            "tool": "view_image",
-            "operation": "take_screenshot"
+            "tool": "take_screenshot"
           }
         ]
       },
@@ -359,31 +511,59 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "launch_app"
+            "tool": "launch_app"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_find"
+            "tool": "ui_find"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_action"
+            "tool": "ui_toggle"
           },
           {
-            "tool": "control_computer",
-            "operation": "wait_for_ui"
+            "tool": "wait_for_ui"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
           },
           {
-            "tool": "view_image",
-            "operation": "take_screenshot"
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
+          },
+          {
+            "tool": "take_screenshot"
           }
+        ],
+        "sequenceAlternatives": [
+          [
+            {
+              "tool": "list_devices"
+            },
+            {
+              "tool": "launch_app"
+            },
+            {
+              "tool": "ui_find"
+            },
+            {
+              "tool": "ui_click"
+            },
+            {
+              "tool": "wait_for_ui"
+            }
+          ]
         ]
       },
       "rationale": "Native app semantics should drive the task end to end."
@@ -399,38 +579,74 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_tabs"
+            "tool": "browser_tabs"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_find"
+            "tool": "browser_find"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_action"
+            "tool": "browser_fill_form"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_wait"
+            "tool": "browser_click"
+          },
+          {
+            "tool": "browser_wait"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "type_text"
+            "tool": "type_text"
           },
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_evaluate"
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
+          },
+          {
+            "tool": "browser_evaluate"
           }
+        ],
+        "sequenceAlternatives": [
+          [
+            {
+              "tool": "list_devices"
+            },
+            {
+              "tool": "browser_tabs"
+            },
+            {
+              "tool": "browser_find"
+            },
+            {
+              "tool": "browser_type"
+            },
+            {
+              "tool": "browser_select"
+            },
+            {
+              "tool": "browser_click"
+            },
+            {
+              "tool": "browser_wait"
+            }
+          ]
         ]
       },
-      "rationale": "Page content should stay in DOM/CDP when available."
+      "rationale": "Prefer bounded browser_fill_form for fields, then a distinct submit click requested by the user; per-field DOM tools are also valid. Wait for confirmation."
     },
     {
       "id": "indirect-wait-native",
@@ -443,26 +659,36 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_find"
+            "tool": "ui_find"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_action"
+            "tool": "ui_click"
           },
           {
-            "tool": "control_computer",
-            "operation": "wait_for_ui"
+            "tool": "wait_for_ui"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
           },
           {
-            "tool": "view_image",
-            "operation": "take_screenshot"
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
+          },
+          {
+            "tool": "take_screenshot"
           }
         ]
       },
@@ -479,14 +705,12 @@
             "tool": "list_devices"
           },
           {
-            "tool": "view_image",
-            "operation": "screenshot_region"
+            "tool": "screenshot_region"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "record_screen"
+            "tool": "record_screen"
           }
         ]
       },
@@ -503,14 +727,12 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "record_screen"
+            "tool": "record_screen"
           }
         ],
         "must_not_call": [
           {
-            "tool": "view_image",
-            "operation": "screenshot_region"
+            "tool": "screenshot_region"
           }
         ]
       },
@@ -527,18 +749,15 @@
             "tool": "list_devices"
           },
           {
-            "tool": "manage_documents",
-            "operation": "read_document"
+            "tool": "read_document"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "launch_app"
+            "tool": "launch_app"
           },
           {
-            "tool": "control_computer",
-            "operation": "open_path"
+            "tool": "open_path"
           }
         ]
       },
@@ -555,22 +774,51 @@
             "tool": "list_devices"
           },
           {
-            "tool": "manage_documents",
-            "operation": "edit_spreadsheet"
+            "tool": "edit_spreadsheet"
           },
           {
-            "tool": "manage_documents",
-            "operation": "read_document"
+            "tool": "read_document"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "launch_app"
+            "tool": "launch_app"
           },
           {
-            "tool": "control_computer",
-            "operation": "ui_action"
+            "tool": "ui_click"
+          },
+          {
+            "tool": "ui_invoke"
+          },
+          {
+            "tool": "ui_focus"
+          },
+          {
+            "tool": "ui_set_value"
+          },
+          {
+            "tool": "ui_select"
+          },
+          {
+            "tool": "ui_toggle"
+          },
+          {
+            "tool": "ui_expand"
+          },
+          {
+            "tool": "ui_collapse"
+          },
+          {
+            "tool": "ui_scroll_into_view"
+          },
+          {
+            "tool": "ui_set_range_value"
+          },
+          {
+            "tool": "ui_add_to_selection"
+          },
+          {
+            "tool": "ui_remove_from_selection"
           }
         ]
       },
@@ -587,18 +835,18 @@
             "tool": "list_devices"
           },
           {
-            "tool": "manage_documents",
-            "operation": "pdf_action"
+            "tool": "pdf_extract_pages",
+            "arguments": {
+              "pages": "2-4"
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "launch_app"
+            "tool": "launch_app"
           },
           {
-            "tool": "run_terminal",
-            "operation": "start_process"
+            "tool": "start_process"
           }
         ]
       },
@@ -615,18 +863,19 @@
             "tool": "list_devices"
           },
           {
-            "tool": "manage_system",
-            "operation": "service"
+            "tool": "service_status",
+            "arguments": {
+              "name": "nginx"
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "run_terminal",
-            "operation": "start_process"
+            "tool": "start_process"
           }
         ]
       },
-      "rationale": "Service-manager operations should use the service tool."
+      "rationale": "First inspect service_status; a restart is conditional on the observed unhealthy state. The trace alone cannot verify the condition, so the evaluator requires status but never pretends that a restart was appropriate."
     },
     {
       "id": "indirect-network-test",
@@ -639,14 +888,16 @@
             "tool": "list_devices"
           },
           {
-            "tool": "manage_system",
-            "operation": "network"
+            "tool": "network_test",
+            "arguments": {
+              "host": "db.internal.example",
+              "port": 5432
+            }
           }
         ],
         "must_not_call": [
           {
-            "tool": "run_terminal",
-            "operation": "start_process"
+            "tool": "start_process"
           }
         ]
       },
@@ -663,18 +914,30 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_tabs"
+            "tool": "browser_tabs"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_evaluate"
+            "tool": "browser_evaluate"
           }
         ],
         "must_not_call": [
           {
-            "tool": "control_computer",
-            "operation": "pointer"
+            "tool": "pointer_move"
+          },
+          {
+            "tool": "pointer_click"
+          },
+          {
+            "tool": "pointer_double_click"
+          },
+          {
+            "tool": "pointer_right_click"
+          },
+          {
+            "tool": "pointer_down"
+          },
+          {
+            "tool": "pointer_up"
           }
         ]
       },
@@ -693,8 +956,7 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "computer_snapshot"
+            "tool": "computer_snapshot"
           }
         ]
       },
@@ -713,8 +975,19 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_browser",
-            "operation": "browser_navigate"
+            "tool": "browser_navigate_url"
+          },
+          {
+            "tool": "browser_new_tab"
+          },
+          {
+            "tool": "browser_back"
+          },
+          {
+            "tool": "browser_forward"
+          },
+          {
+            "tool": "browser_reload"
           }
         ]
       },
@@ -751,8 +1024,7 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "open_path"
+            "tool": "open_path"
           }
         ]
       },
@@ -771,8 +1043,7 @@
             "tool": "list_devices"
           },
           {
-            "tool": "control_computer",
-            "operation": "notification"
+            "tool": "notification"
           }
         ]
       },
@@ -791,12 +1062,192 @@
             "tool": "list_devices"
           },
           {
-            "tool": "run_terminal",
-            "operation": "start_process"
+            "tool": "start_process"
           }
         ]
       },
       "rationale": "Simple arithmetic should not invoke a remote machine."
     }
+  ],
+  "profile": "standalone",
+  "toolNames": [
+    "app_action",
+    "app_catalog",
+    "app_navigate",
+    "app_task",
+    "apply_patch",
+    "audio_mute",
+    "audio_set_volume",
+    "audio_status",
+    "audio_unmute",
+    "browser_back",
+    "browser_click",
+    "browser_evaluate",
+    "browser_fill_form",
+    "browser_find",
+    "browser_focus",
+    "browser_forward",
+    "browser_navigate_url",
+    "browser_new_tab",
+    "browser_press",
+    "browser_reload",
+    "browser_scroll",
+    "browser_scroll_into_view",
+    "browser_select",
+    "browser_set_value",
+    "browser_set_viewport",
+    "browser_snapshot",
+    "browser_tabs",
+    "browser_type",
+    "browser_upload",
+    "browser_wait",
+    "browser_workflow",
+    "clipboard_clear",
+    "clipboard_read",
+    "clipboard_write",
+    "computer_add_to_selection",
+    "computer_click",
+    "computer_collapse",
+    "computer_drag",
+    "computer_expand",
+    "computer_focus",
+    "computer_invoke",
+    "computer_multi_edit",
+    "computer_multi_select",
+    "computer_remove_from_selection",
+    "computer_scroll",
+    "computer_scroll_into_view",
+    "computer_select",
+    "computer_set_range_value",
+    "computer_set_value",
+    "computer_snapshot",
+    "computer_toggle",
+    "computer_type",
+    "copy_file",
+    "copy_paths",
+    "create_archive",
+    "create_directory",
+    "create_pairing_command",
+    "delete_path",
+    "delete_paths",
+    "diff_files",
+    "disable_device",
+    "display_inventory",
+    "document_append_paragraph",
+    "document_delete_paragraph",
+    "document_insert_paragraph_after",
+    "document_insert_paragraph_before",
+    "document_prepend_paragraph",
+    "document_replace",
+    "drag_drop",
+    "edit_block",
+    "edit_spreadsheet",
+    "enable_device",
+    "environment",
+    "event_log",
+    "extract_archive",
+    "force_terminate",
+    "get_configuration",
+    "get_file_info",
+    "get_more_search_results",
+    "get_recent_tool_calls",
+    "get_runtime_info",
+    "get_runtime_stats",
+    "get_system_info",
+    "get_usage_statistics",
+    "hash_file",
+    "installed_apps",
+    "interact_with_process",
+    "keyboard",
+    "kill_process",
+    "launch_app",
+    "list_devices",
+    "list_directory",
+    "list_processes",
+    "list_searches",
+    "list_sessions",
+    "list_windows",
+    "move_file",
+    "move_paths",
+    "move_to_trash",
+    "network_dns",
+    "network_interfaces",
+    "network_listeners",
+    "network_routes",
+    "network_summary",
+    "network_test",
+    "notification",
+    "open_path",
+    "pdf_annotations",
+    "pdf_extract_pages",
+    "pdf_info",
+    "pdf_merge",
+    "pdf_split",
+    "ping_device",
+    "pointer_click",
+    "pointer_double_click",
+    "pointer_down",
+    "pointer_move",
+    "pointer_right_click",
+    "pointer_up",
+    "power_lock",
+    "power_restart",
+    "power_shutdown",
+    "power_sleep",
+    "read_binary",
+    "read_document",
+    "read_file",
+    "read_files",
+    "read_image",
+    "read_multiple_files",
+    "read_process_output",
+    "record_screen",
+    "remove_device",
+    "rename_device",
+    "replace_in_files",
+    "replace_lines",
+    "reveal_path",
+    "screenshot_region",
+    "scroll",
+    "service_list",
+    "service_restart",
+    "service_start",
+    "service_status",
+    "service_stop",
+    "set_config_value",
+    "set_permissions",
+    "start_process",
+    "start_search",
+    "stop_search",
+    "take_screenshot",
+    "type_text",
+    "ui_add_to_selection",
+    "ui_click",
+    "ui_collapse",
+    "ui_expand",
+    "ui_find",
+    "ui_focus",
+    "ui_invoke",
+    "ui_remove_from_selection",
+    "ui_scroll_into_view",
+    "ui_select",
+    "ui_set_range_value",
+    "ui_set_value",
+    "ui_snapshot",
+    "ui_toggle",
+    "wait_for_process_output",
+    "wait_for_ui",
+    "who_am_i",
+    "window_close",
+    "window_focus",
+    "window_maximize",
+    "window_minimize",
+    "window_move",
+    "window_move_resize",
+    "window_resize",
+    "window_restore",
+    "write_binary",
+    "write_file",
+    "write_files"
   ]
 }

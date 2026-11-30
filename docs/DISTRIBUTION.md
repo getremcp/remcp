@@ -89,7 +89,7 @@ For ordinary users, the product flow is always:
 
 The production MCP URL and host-specific manifests are implementation details, not normal installation steps.
 
-Every host reaches the same capability-aware ReMCP contract. Current hosted `remcp.site` discovery exposes 10 model-visible tools (8 device façade + 2 account/fleet) that route to 84 granular runtime operations; cached clients can still call 101 unique compatibility names including legacy granular aliases. If custom widgets are explicitly re-enabled, discovery expands to 15 definitions by adding 5 app-only helpers and the compatibility surface becomes 106 names. The selected computer is checked against its live runtime capabilities immediately before dispatch. Local runtimes remain dynamic and emit `tools/list_changed` when their own available set changes. See the [generated tool contract](TOOLS.md) for façade schemas, operation lists, and safety hints.
+Every host reaches the same capability-aware ReMCP contract. The production `/mcp` standalone profile exposes 178 individually named definitions (167 device-facing and 11 account/fleet), with custom widgets disabled. It represents 87 of the 93 native runtime operations; multi-action families are expanded into independently described tools. The legacy compact profile is a separate rollback/testing configuration, not the public discovery contract. The selected computer is checked against its live runtime capabilities immediately before dispatch. Local runtimes remain dynamic and notify compatible clients about tool-list changes. See the [generated tool contract](TOOLS.md) for the actual published schemas and safety hints.
 
 ## Portable core
 

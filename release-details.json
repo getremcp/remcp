@@ -1,7 +1,7 @@
 {
-  "version": "0.2.276",
-  "title": "Linux ScreenCast saved-consent recovery.",
+  "version": "0.2.277",
+  "title": "Clarify unverified Windows desktop sessions.",
   "changes": [
-    "Reject non-regular saved ScreenCast grant files without blocking the native worker; preserve owner-only and no-symlink validation."
+    "Distinguish an unavailable interactive desktop from an inconclusive session probe, keeping native screen and input operations blocked until verification succeeds."
   ]
 }

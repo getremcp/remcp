@@ -10,15 +10,14 @@ ReMCP keeps a labelled golden prompt set at `submission/tool-selection-golden.js
 4. Record one row per case in a results JSON:
    ```json
    {
+     "profile": "standalone",
      "cases": [
        {
          "id": "direct-type-text",
-         "selectedTools": ["list_devices", "type_text"],
-         "arguments": {
-           "type_text": { "text": "Zażółć gęślą jaźń 👋" }
-         },
-         "component": null,
-         "notes": ""
+         "selectedCalls": [
+           {"tool": "list_devices"},
+           {"tool": "type_text", "arguments": {"text": "Zażółć gęślą jaźń 👋"}}
+         ]
        }
      ]
    }
@@ -28,17 +27,17 @@ ReMCP keeps a labelled golden prompt set at `submission/tool-selection-golden.js
    npm run eval:tool-selection -- submission/tool-selection-golden.json /path/to/results.json
    ```
 
-The scorer checks ordered expected-tool subsequences, forbidden tools, expected render component, positive recall, negative precision, and overall accuracy. A missing case is a failure rather than an implicit pass.
+The scorer checks ordered expected-tool subsequences, forbidden tools, expected render component, positive recall, negative precision, and overall accuracy. Record all 29 cases, including explicit empty selectedCalls arrays for negative prompts. Missing, duplicate, unknown or invalid cases fail. Version 3 checks the exact standalone tool inventory, expected argument subsets and allowed alternative sequences. Legacy version 2 recordings remain supported. Synthetic scorer tests are not model-run evidence; execute each host separately with a dedicated authorized test device. Do not retain private arguments in shared reports.
 
 ## Release expectations
 
 - Negative prompts are the priority: no ReMCP tool should run when a built-in platform capability or the conversation itself already satisfies the request.
 - Native desktop work should prefer Accessibility/UI Automation over coordinates.
 - Chromium page work should prefer browser DOM/CDP over desktop input.
-- `type_text` is for ordinary Unicode text in native/focused controls; Chromium page DOM text belongs to `browser_action`; `keyboard` is for shortcuts/control/navigation keys.
+- `type_text` is for ordinary Unicode text in native/focused controls; Chromium page DOM text belongs to `browser_type`; `keyboard` is for shortcuts/control/navigation keys.
 - Static visual proof uses a targeted screenshot; motion/timing debugging uses screen recording.
 - Structured PDF/DOCX/XLSX content uses document tools before GUI automation.
-- Presentation render tools run only after their data tool has returned a preview id.
+- Production is native-only: do not call render helpers. Verify native results and screenshots directly.
 
 If a case regresses, change one metadata field at a time and rerun the full golden set. Do not update the expected route merely to match a surprising model choice unless the product behavior itself has intentionally changed.
 
