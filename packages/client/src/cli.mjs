@@ -426,7 +426,7 @@ export async function main(argv = process.argv.slice(2)) {
       agent:{
         mode:service.installed ? 'service' : 'manual',
         installed:service.installed,
-        running:service.active,
+        running:service.active, runningScope:'local_service_manager', relayConnection:'not_verified',
         manager:service.manager,
         ...(service.statusSource ? { runningSource:service.statusSource } : {}),
         ...(service.statusReason ? { runningReason:service.statusReason } : {}),
@@ -436,7 +436,7 @@ export async function main(argv = process.argv.slice(2)) {
       },
       server:{
         url:cfg.serverUrl,
-        reachable:health.reachable === true,
+        reachable:health.reachable === true, reachableScope:'http_health_only',
         ...(health.error ? { error:health.error } : {}),
       },
       update:{

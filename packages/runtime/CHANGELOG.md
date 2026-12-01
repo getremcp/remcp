@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.278 — 2026-12-01
+
+**Agent startup and reconnect recovery.**
+
+- Keep update discovery independent of an unavailable owner vault without allowing a plaintext downgrade.
+- Connect the admitted agent before waiting for the local runtime and bound runtime negotiation.
+- Distinguish a running local service and HTTP health from verified remote connectivity.
+- Synchronize the reviewed cross-spawn security resolution into the public package lock.
+
 ## 0.2.277 — 2026-11-30
 
 **Clarify unverified Windows desktop sessions.**

@@ -42,8 +42,8 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   const deviceId = String(options.deviceId || '');
   if (!serverUrl || !deviceToken || !deviceId) throw new Error('serverUrl, deviceToken and deviceId are required');
   if(typeof prepareE2eeProfile!=='function')throw new TypeError('Invalid E2EE provider');
-  const e2eeProfile = await prepareE2eeProfile(options);
-  assertAgentE2eeAdmission(process.env, options.requireE2ee, Boolean(e2eeProfile));
+  let e2eeProfile = null;
+  let startupReady = false;
   const deviceName = String(options.deviceName || os.hostname());
   const agentUrl = serverUrl.replace(/^http/, 'ws') + '/agent';
   const callTimeoutMs = Math.max(5_000, Number(options.rpcTimeoutMs || 120000) - CALL_TIMEOUT_MARGIN_MS);
@@ -68,35 +68,17 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   // A device whose runtime is missing or unreadable must still run the agent: the agent is what
   // installs and repairs the runtime, so failing here would remove the only path back.
   let runtimeEntry = '';
-  try {
-    runtimeEntry = localRuntimeEntry(options.runtime);
-  } catch (error) {
-    runtimeDown = true;
-    runtimeError = error instanceof Error ? error.message : String(error);
-    console.error(`${runtimeError} The agent keeps running and retries; remcp update reinstalls the runtime.`);
-  }
 
   // --- local runtime supervision ------------------------------------------------------
   // If the runtime dies (a bad shell, a broken pipe, an OOM) the agent used to stay
   // "online" forever and every later call failed with an opaque "Not connected". Now the
   // transport is watched and the runtime is restarted with backoff.
   let mcp = null;
-  const e2eeEndpoint = e2eeProfile ? createAgentE2eeEndpoint({
-    ...e2eeProfile, deviceId,
-    invokeRuntimeTool:(mcp,params,options,encryptedPeer)=>callAgentRuntimeTool({mcp,params,options,serverUrl,deviceToken,encrypted:true,encryptedPeer}),
-    getRuntimeState: () => ({ mcp, runtimeDown, callTimeoutMs }),
-  }) : null;
+  let e2eeEndpoint = null;
   let localE2eeApproval = null;
-  if (e2eeEndpoint && process.platform !== 'win32') {
-    try {
-      localE2eeApproval = await startLocalE2eeApprovalServer({endpoint:e2eeEndpoint,config:options});
-    } catch {
-      // Never weaken transport policy or auto-trust peers on socket failure.
-      // Encrypted clients with existing grants continue to work normally.
-      console.error('Owner-local E2EE enrollment is unavailable; existing encrypted grants are unchanged.');
-    }
-  }
-  const nativeE2eeApproval=e2eeEndpoint?startNativeE2eeEnrollment({endpoint:e2eeEndpoint,config:options}):null;
+  let nativeE2eeApproval = null;
+  let clearReconnect = () => {};
+  let telemetryFlushTimer = null;
   let transport = null;
   let runtimeRestartDelay = RUNTIME_RESTART_BASE_MS;
   let runtimeRestartTimer = null;
@@ -186,7 +168,8 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     client.onclose = () => { if (mcp === client) handleRuntimeExit('closed'); };
     stdio.onerror = error => console.error(`ReMCP local runtime error: ${error instanceof Error ? error.message : String(error)}`);
     try {
-      await client.connect(stdio);
+      // Bound MCP negotiation even if the child never answers initialization.
+      await client.connect(stdio, { timeout:20_000, signal:AbortSignal.timeout(25_000) });
       if (stopping || mcp !== client) { await client.close(); return; }
       runtimeVersion = client.getServerVersion()?.version || runtimeVersion;
       runtimeRestarts += 1;
@@ -284,21 +267,14 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     if (typeof options.readCurrentE2eeRequirement === 'function')
       assertAgentE2eeAdmission(process.env, options.readCurrentE2eeRequirement(), encrypted);
   }
-  const respond = createAgentResponder({
-    serverUrl, deviceToken, e2eeEndpoint,
-    assertRequestAllowed: message => assertMessagePolicy(message),
-    assertResponseAllowed: message => assertMessagePolicy(message),
-    inFlight,
-    onPendingChange: delta => { pendingRequests = Math.max(0, pendingRequests + delta); },
-    getRuntimeState: () => ({ mcp, runtimeDown, runtimeVersion, runtimeRestarts, callTimeoutMs }),
-  });
   const { checkForUpdate, clearPostConnectUpdateChecks, schedulePostConnectUpdateChecks } = createAgentUpdateMonitor({
     options, serverUrl, queueEvent,
-    getRuntimeState: () => ({ runtimeVersion, runtimeDown }),
+    getRuntimeState: () => ({ runtimeVersion, runtimeDown: startupReady && runtimeDown }),
     onStopRequested: () => { stopping = true; },
     isStopping: () => stopping,
     stop,
     restartRuntime: async () => {
+      if (!startupReady) return;
       // Rebuild the supervised runtime against the freshly installed exact release.
       runtimeRestartDelay = RUNTIME_RESTART_BASE_MS;
       runtimeDown = false;
@@ -313,31 +289,6 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     },
   });
 
-  const { connect, clearReconnect } = createAgentRelayConnection({
-    agentUrl, serverUrl, deviceToken, deviceId, deviceName,
-    isStopping: () => stopping,
-    markStopping: () => { stopping = true; },
-    getReconnects: () => reconnects,
-    setReconnects: count => { reconnects = count; },
-    setSocket: socket => { activeSocket = socket; },
-    getHelloState: () => ({
-      runtimeVersion,
-      runtimeState: runtimeDown ? 'down' : 'ready',
-      runtimeError,
-      runtimeTools,
-      telemetryEnabled,
-    }),
-    respond, inFlight, sendMetricsSample, reportInstallOnce, flushTelemetry,
-    checkForUpdate, schedulePostConnectUpdateChecks, clearPostConnectUpdateChecks, stop,
-    onRevoked: options.onRevoked,
-    checkUpdatesOnConnect: Array.isArray(options.updateRecheckDelaysMs),
-    requireE2ee: options.requireE2ee, secureTransportReady: Boolean(e2eeEndpoint),
-    readCurrentE2eeRequirement: options.readCurrentE2eeRequirement,
-  });
-
-  scheduleMetricsSample();
-  const telemetryFlushTimer = setInterval(flushTelemetry, TELEMETRY_SEND_INTERVAL_MS);
-  telemetryFlushTimer.unref?.();
   // Spread 100k devices across the entire 30-minute manifest polling cycle.
   // The stable device phase survives reconnects/restarts without local writes.
   let recurringUpdateTimer = null;
@@ -351,6 +302,8 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   async function stop() {
     if (stopPromise) return stopPromise;
     stopping = true;
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
     nativeE2eeApproval?.close();
     e2eeEndpoint?.close();
     clearTimeout(runtimeRestartTimer);
@@ -369,10 +322,81 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     return stopPromise;
   }
 
-  process.once('SIGINT', () => void stop().finally(() => process.exit(0)));
-  process.once('SIGTERM', () => void stop().finally(() => process.exit(0)));
-  await startRuntime();
-  connect();
+  const onSignal = () => void stop().finally(() => process.exit(0));
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    // Update discovery is independent of the owner vault. An established E2EE
+    // identity still fails closed: no relay is created until admission succeeds.
+    e2eeProfile = await prepareE2eeProfile(options);
+    if (stopping) throw new Error('Agent stopped during startup');
+    assertAgentE2eeAdmission(process.env, options.requireE2ee, Boolean(e2eeProfile));
+    try {
+      runtimeEntry = localRuntimeEntry(options.runtime);
+    } catch (error) {
+      runtimeDown = true;
+      runtimeError = error instanceof Error ? error.message : String(error);
+      console.error(`${runtimeError} The agent keeps running and retries; remcp update reinstalls the runtime.`);
+    }
+    e2eeEndpoint = e2eeProfile ? createAgentE2eeEndpoint({
+      ...e2eeProfile, deviceId,
+      invokeRuntimeTool:(mcp,params,options,encryptedPeer)=>callAgentRuntimeTool({mcp,params,options,serverUrl,deviceToken,encrypted:true,encryptedPeer}),
+      getRuntimeState: () => ({ mcp, runtimeDown, callTimeoutMs }),
+    }) : null;
+    if (e2eeEndpoint && process.platform !== 'win32') {
+      try {
+        localE2eeApproval = await startLocalE2eeApprovalServer({endpoint:e2eeEndpoint,config:options});
+      } catch {
+        // Never weaken transport policy or auto-trust peers on socket failure.
+        // Encrypted clients with existing grants continue to work normally.
+        console.error('Owner-local E2EE enrollment is unavailable; existing encrypted grants are unchanged.');
+      }
+    }
+    nativeE2eeApproval=e2eeEndpoint?startNativeE2eeEnrollment({endpoint:e2eeEndpoint,config:options}):null;
+    const respond = createAgentResponder({
+      serverUrl, deviceToken, e2eeEndpoint,
+      assertRequestAllowed: message => assertMessagePolicy(message),
+      assertResponseAllowed: message => assertMessagePolicy(message),
+      inFlight,
+      onPendingChange: delta => { pendingRequests = Math.max(0, pendingRequests + delta); },
+      getRuntimeState: () => ({ mcp, runtimeDown, runtimeVersion, runtimeRestarts, callTimeoutMs }),
+    });
+    const relay = createAgentRelayConnection({
+      agentUrl, serverUrl, deviceToken, deviceId, deviceName,
+      isStopping: () => stopping,
+      markStopping: () => { stopping = true; },
+      getReconnects: () => reconnects,
+      setReconnects: count => { reconnects = count; },
+      setSocket: socket => { activeSocket = socket; },
+      getHelloState: () => ({
+        runtimeVersion,
+        runtimeState: runtimeDown ? 'down' : 'ready',
+        runtimeError,
+        runtimeTools,
+        telemetryEnabled,
+      }),
+      respond, inFlight, sendMetricsSample, reportInstallOnce, flushTelemetry,
+      checkForUpdate, schedulePostConnectUpdateChecks, clearPostConnectUpdateChecks, stop,
+      onRevoked: options.onRevoked,
+      checkUpdatesOnConnect: Array.isArray(options.updateRecheckDelaysMs),
+      requireE2ee: options.requireE2ee, secureTransportReady: Boolean(e2eeEndpoint),
+      readCurrentE2eeRequirement: options.readCurrentE2eeRequirement,
+    });
+
+    clearReconnect = relay.clearReconnect;
+    scheduleMetricsSample();
+    telemetryFlushTimer = setInterval(flushTelemetry, TELEMETRY_SEND_INTERVAL_MS);
+    telemetryFlushTimer.unref?.();
+    // Agent ping and update recovery must remain available during local MCP
+    // initialization. Advertise down until the supervised runtime is ready.
+    runtimeDown = true;
+    relay.connect();
+    await startRuntime();
+    startupReady = true;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   return { stop, runtimeVersion: () => runtimeVersion, runtimeRestarts: () => runtimeRestarts, isRuntimeDown: () => runtimeDown,
     e2eePressure: () => e2eeEndpoint?.pressure() ?? null };
 }

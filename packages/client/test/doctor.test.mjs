@@ -32,6 +32,8 @@ test('doctor resolves the runtime, performs a real handshake and reports a verdi
     assert.equal(report.configured, true);
     // The server is unreachable on port 9, which must be reported, not thrown.
     assert.equal(report.server.reachable, false);
+    assert.equal(report.server.reachableScope, 'http_health_only');
+    assert.equal(report.agent.relayConnection, 'not_verified');
     assert.ok(report.server.error);
     assert.ok(report.diagnosis, 'the diagnosis is always present');
     assert.ok(['ok', 'runtime-not-installed', 'runtime-entry-missing', 'runtime-handshake-failed'].includes(report.diagnosis.verdict));

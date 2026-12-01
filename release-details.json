@@ -1,7 +1,10 @@
 {
-  "version": "0.2.277",
-  "title": "Clarify unverified Windows desktop sessions.",
+  "version": "0.2.278",
+  "title": "Agent startup and reconnect recovery.",
   "changes": [
-    "Distinguish an unavailable interactive desktop from an inconclusive session probe, keeping native screen and input operations blocked until verification succeeds."
+    "Keep update discovery independent of an unavailable owner vault without allowing a plaintext downgrade.",
+    "Connect the admitted agent before waiting for the local runtime and bound runtime negotiation.",
+    "Distinguish a running local service and HTTP health from verified remote connectivity.",
+    "Synchronize the reviewed cross-spawn security resolution into the public package lock."
   ]
 }
