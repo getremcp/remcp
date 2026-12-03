@@ -1,9 +1,11 @@
 import { archiveBackendAvailable, TEXT_OUTPUT_SCHEMA } from './core-catalog-shared.mjs';
 import { coreToolDefinitionsPart1 } from './core-catalog-part1.mjs';
 import { coreToolDefinitionsPart2 } from './core-catalog-part2.mjs';
+import {maintenanceToolDefinitions} from './maintenance-catalog.mjs';
+import {cleanupToolDefinitions} from './maintenance-cleanup-catalog.mjs';
 export { TEXT_OUTPUT_SCHEMA };
 
-export const toolDefinitions = [...coreToolDefinitionsPart1, ...coreToolDefinitionsPart2];
+export const toolDefinitions = [...coreToolDefinitionsPart1, ...coreToolDefinitionsPart2,...maintenanceToolDefinitions,...cleanupToolDefinitions];
 
 
 export function coreToolSupported(definition, {

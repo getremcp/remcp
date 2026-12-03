@@ -15,7 +15,7 @@ test('desktop and audio production modules contain no runtime C# compilation', (
 });
 const sourceOnly=Object.values(WINDOWS_INTEROP).every(item=>item.file.endsWith('.cs'));
 test('every packaged interop asset matches its pinned source or binary digest', () => {
- assert.equal(Object.keys(WINDOWS_INTEROP).length, 9);
+ assert.deepEqual(Object.keys(WINDOWS_INTEROP).sort(),['audio','cursor','displays','foreground','maintenance','msaa','pointer','ui-mouse','window-action','window-list']);
  const base = new URL('../src/native/windows/', import.meta.url);
  for (const [id, item] of Object.entries(WINDOWS_INTEROP)) {
   const asset=fs.readFileSync(new URL(item.file,base));

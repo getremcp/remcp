@@ -1,10 +1,9 @@
 {
-  "version": "0.2.278",
-  "title": "Agent startup and reconnect recovery.",
+  "version": "0.2.279",
+  "title": "Scoped maintenance approvals and recoverable quarantine.",
   "changes": [
-    "Keep update discovery independent of an unavailable owner vault without allowing a plaintext downgrade.",
-    "Connect the admitted agent before waiting for the local runtime and bound runtime negotiation.",
-    "Distinguish a running local service and HTTP health from verified remote connectivity.",
-    "Synchronize the reviewed cross-spawn security resolution into the public package lock."
+    "Add opt-in Linux maintenance scanning, recoverable quarantine, and separate restoration approvals.",
+    "Require independent local and server opt-ins plus explicit confirmation for permanent quarantine deletion.",
+    "Preserve the default runtime catalog, strict device ownership, replay protection, and verified action receipts."
   ]
 }

@@ -1,8 +1,10 @@
 // Fetch relay credentials as the paired device, then hand them to its private stdio runtime.
 import {validateDeviceIce} from './webrtc-device-ice-contract.mjs';
 import {normalizedServerUrl} from './agent-utilities.mjs';
+export const privateMaintenanceTool=name=>['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(name);
 export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,deviceToken,encrypted=false,encryptedPeer,fetchFn=fetch}){
   const safe={name:params?.name,arguments:params?.arguments};
+  if(privateMaintenanceTool(safe.name))throw Error('workspace_maintenance_approval_required');
   // The local tool supports 120 seconds, but a remote call must leave
   // room for startup, container finalization and returning its result.
   // Do not silently shorten a recording or start one that cannot fit.

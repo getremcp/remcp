@@ -32,7 +32,9 @@ export function windowsInteropLoad(id) {
    "try{$remcpDigest=[BitConverter]::ToString($remcpHasher.ComputeHash($remcpBytes)).Replace('-','').ToLowerInvariant()}finally{$remcpHasher.Dispose()};",
    "if($remcpDigest -cne '"+item.sourceSha256+"'){throw 'REMCP_WINDOWS_SOURCE_BLOCKED: source integrity mismatch'};",
    "$remcpText=([Text.UTF8Encoding]::new($false,$true)).GetString($remcpBytes);",
-   "try{Add-Type -TypeDefinition $remcpText -Language CSharp -ErrorAction Stop}catch{throw 'REMCP_WINDOWS_SOURCE_BLOCKED: managed compilation failed'};"
+   (id==='maintenance'?
+    "try{Add-Type -TypeDefinition $remcpText -Language CSharp -ReferencedAssemblies @('System.dll','System.Core.dll','System.Web.Extensions.dll') -ErrorAction Stop}catch{throw 'REMCP_WINDOWS_SOURCE_BLOCKED: managed compilation failed'};":
+    "try{Add-Type -TypeDefinition $remcpText -Language CSharp -ErrorAction Stop}catch{throw 'REMCP_WINDOWS_SOURCE_BLOCKED: managed compilation failed'};")
   ].join('\n');
  }
  const source=quote(fileURLToPath(new URL('../native/windows/'+item.file,import.meta.url)));

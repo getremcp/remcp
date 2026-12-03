@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.279 — 2026-12-02
+
+**Scoped maintenance approvals and recoverable quarantine.**
+
+- Add opt-in Linux maintenance scanning, recoverable quarantine, and separate restoration approvals.
+- Require independent local and server opt-ins plus explicit confirmation for permanent quarantine deletion.
+- Preserve the default runtime catalog, strict device ownership, replay protection, and verified action receipts.
+
 ## 0.2.278 — 2026-12-01
 
 **Agent startup and reconnect recovery.**

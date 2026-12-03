@@ -1,5 +1,5 @@
 import os from 'node:os';
-import {callAgentRuntimeTool} from './agent-media-ice.mjs';
+import {callAgentRuntimeTool,privateMaintenanceTool} from './agent-media-ice.mjs';
 import { VERSION } from './version.mjs';
 import { runAgentNetworkProbe } from './agent-network-probe-client.mjs';
 import { sendRelayMessage } from './agent-utilities.mjs';
@@ -76,7 +76,14 @@ export function createAgentResponder({ inFlight, onPendingChange, getRuntimeStat
         }
       } else if (!runtimeDown && mcp) {
         const options = { timeout: callTimeoutMs, signal: controller.signal };
-        if (message.method === 'tools/list') result = await mcp.listTools(undefined, options);
+        if (['maintenance/prepare','maintenance/quarantine','maintenance/recovery-list','maintenance/recovery-prepare','maintenance/recovery-apply'].includes(message.method)) {
+          // Private authenticated relay method. Never copy caller-provided metadata.
+          const name=({'maintenance/prepare':'prepare_maintenance_cleanup','maintenance/quarantine':'quarantine_maintenance_files','maintenance/recovery-list':'list_maintenance_quarantine','maintenance/recovery-prepare':'prepare_maintenance_recovery','maintenance/recovery-apply':'apply_maintenance_recovery'})[message.method];
+          result=await mcp.callTool({name,arguments:message.params,_meta:{'remcp/maintenance-approved':true}},options);
+        } else if (message.method === 'tools/list') {
+          const listed=await mcp.listTools(undefined,options);
+          result={...listed,tools:(listed.tools||[]).filter(tool=>!privateMaintenanceTool(tool.name))};
+        }
         else if (message.method === 'tools/call') result = await callAgentRuntimeTool({mcp,params:message.params,options,serverUrl,deviceToken});
         else throw new Error(`Unsupported relay method: ${message.method}`);
       } else {

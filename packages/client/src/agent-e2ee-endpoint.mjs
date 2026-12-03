@@ -57,7 +57,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   }
   // A tool's readOnlyHint is advisory metadata, not a permission grant. A
   // read-only peer needs a separately approved, local per-tool allowlist too.
-  const allowed=(tool,peer)=>Boolean(tool&&(
+  const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
     peer.mode==='control'
       ?(!peer.tools||peer.tools.includes(tool.name))
       :(Array.isArray(peer.tools)&&peer.tools.includes(tool.name)&&

@@ -43,6 +43,8 @@ function verifyPayload(packageRoot, packageName, {cacheRoot=process.platform==='
  if (!match) throw new Error('Invalid Windows interop manifest');
  const manifest=JSON.parse(match[1]);
  const expected=client?['owned-job']:['audio','cursor','displays','foreground','msaa','pointer','ui-mouse','window-action','window-list'];
+ const [major,minor,patch]=String(pkg.version).split('.').map(Number);
+ if(!client&&sourceOnly&&(major>0||minor>2||minor===2&&patch>=279))expected.push('maintenance');
  if (JSON.stringify(Object.keys(manifest).sort())!==JSON.stringify(expected.slice().sort())) throw new Error('Incomplete Windows interop manifest');
  // Validate the whole package before a repair can modify any existing cache.
  if(sourceOnly&&fs.readdirSync(root).some(file=>/\.dll$/i.test(file)))

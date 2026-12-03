@@ -18,7 +18,7 @@ if(!fs.statSync(qa).isDirectory()||fs.lstatSync(qa).isSymbolicLink())
 const expected={
  client:{name:'@remcp/remcp',ids:['owned-job'],loader:'src/cli/windows-interop.mjs'},
  runtime:{name:'@remcp/runtime',ids:['audio','cursor','displays','foreground',
-  'msaa','pointer','ui-mouse','window-action','window-list'],
+  'maintenance','msaa','pointer','ui-mouse','window-action','window-list'],
   loader:'src/extended/windows-interop.mjs'},
 };
 let count=0;
@@ -69,8 +69,8 @@ Write-Output 'REMCP_DLLFREE_SOURCE_QA_OK'`;
   console.log('SOURCE_HELPER_COMPILED '+kind+'/'+id);
  }
 }
-assert.equal(count,10);
-console.log('WINDOWS_REAL_PACKAGED_DLLFREE_QA_PASS_10_OF_10');
+assert.equal(count,11);
+console.log('WINDOWS_REAL_PACKAGED_DLLFREE_QA_PASS_11_OF_11');
 // Exercise the real packaged supervisor, not just isolated C# compilation.
 // The child performs a benign console print; the helper must prove its owned
 // kernel job is empty before reporting success. Never touch installed services.
