@@ -231,7 +231,9 @@ test('agent drops pointer after slow display discovery',async()=>{
   display_inventory:async()=>{time=351;return result([{primary:true,x:0,y:0,width:800,height:600}]);},
   pointer:async()=>{dispatched++;return result({ok:true});}
  }});
- await assert.rejects(control({session_id:sid,input:{seq:1,kind:'pointer',op:'move',x:.5,y:.5}}),/expired before native dispatch/);
+ const receipt=await control({session_id:sid,input:{seq:1,kind:'pointer',op:'move',x:.5,y:.5}});
+ assert.deepEqual(JSON.parse(receipt.content[0].text),{ok:false,seq:1,discarded:'expired-before-dispatch'});
+ await assert.rejects(control({session_id:sid,input:{seq:1,kind:'pointer',op:'move',x:.5,y:.5}}),/sequence replay/);
  assert.equal(dispatched,0);
  await control({session_id:sid,input:{seq:2,kind:'pointer',op:'click',button:'left',x:.5,y:.5}});
  assert.equal(dispatched,1);
@@ -287,4 +289,19 @@ test('Windows fast path rejects unbound peers and suppresses stale acknowledgeme
   assert.equal(dispatched,1);
   await control(move(1),{nativeControlPeer:other});assert.equal(dispatched,2);
  }finally{release();await control.retire();}
+});
+
+test('native scroll expiry is a confirmed no-op but an OS input failure is never a discard receipt',async()=>{
+ let time=0,calls=0;
+ const state={sessionId:sid,epoch:'fresh',active:true,inputEnabled:true,stopping:false};
+ const control=createWebRtcSessionControl({state:()=>state,now:()=>time,handlers:{
+  display_inventory:async()=>{time+=351;return result([{primary:true,x:0,y:0,width:800,height:600}]);},
+  scroll:async()=>{calls++;throw new Error('Remote input expired before native dispatch');}
+ }});
+ const input={kind:'scroll',dx:0,dy:120,x:.5,y:.5};
+ const receipt=await control({session_id:sid,input:{seq:1,...input}});
+ assert.deepEqual(JSON.parse(receipt.content[0].text),{ok:false,seq:1,discarded:'expired-before-dispatch'});
+ assert.equal(calls,0);
+ await assert.rejects(control({session_id:sid,input:{seq:2,...input}}),/expired before native dispatch/);
+ assert.equal(calls,1);
 });

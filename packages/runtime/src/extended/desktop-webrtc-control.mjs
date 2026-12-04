@@ -19,10 +19,13 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
     if(!parsed||!admitted(sid,epoch,peer)||extra.signal?.aborted)
       return Promise.reject(new Error('WebRTC input session unavailable'));
     const receivedAt=now();
-    const maxWait=parsed.kind==='scroll'||(parsed.kind==='pointer'&&parsed.op==='move')
-      ?MAX_CONTINUOUS_WAIT_MS:MAX_ACTION_WAIT_MS;
+    const continuous=parsed.kind==='scroll'||(parsed.kind==='pointer'&&parsed.op==='move');
+    const maxWait=continuous?MAX_CONTINUOUS_WAIT_MS:MAX_ACTION_WAIT_MS;
+    // Private per-invocation sentinel: only our own pre-dispatch deadline
+    // can prove that a continuous event never reached an OS input handler.
+    const expiredBeforeDispatch=new Error('Remote input expired before native dispatch');
     const requireFresh=()=>{
-      if(now()-receivedAt>maxWait)throw new Error('Remote input expired before native dispatch');
+      if(now()-receivedAt>maxWait)throw expiredBeforeDispatch;
     };
     pendingCount++;
     const execute=async()=>{
@@ -69,7 +72,11 @@ export function createWebRtcSessionControl({state,handlers=desktopHandlers,now=(
       }
       return jsonResult(result);
     };
-    const pending=queue.then(execute).finally(()=>{pendingCount--;});queue=pending.catch(()=>{});return pending;
+    const pending=queue.then(execute).catch(error=>{
+      if(error===expiredBeforeDispatch&&continuous&&admitted(sid,epoch,peer)&&!extra.signal?.aborted)
+        return jsonResult({ok:false,seq:parsed.seq,discarded:'expired-before-dispatch'});
+      throw error;
+    }).finally(()=>{pendingCount--;});queue=pending.catch(()=>{});return pending;
   };
   control.prepare=()=>{
     const s=state();

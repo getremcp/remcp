@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.281 — 2026-12-04
+
+**Remote desktop input expiry receipts.**
+
+- Return an exact sequence-bound discard receipt for continuous input expired before native dispatch.
+- Preserve fail-closed behavior on unknown outcomes, discrete input expiry, permission loss, replay and Stop.
+- Cover slow display discovery and distinguish pre-dispatch expiration from a native input handler failure.
+
 ## 0.2.280 — 2026-12-04
 
 **Shell-aware command policy and read-only inspection reliability.**

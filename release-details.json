@@ -1,10 +1,10 @@
 {
-  "version": "0.2.280",
-  "title": "Shell-aware command policy and read-only inspection reliability.",
+  "version": "0.2.281",
+  "title": "Remote desktop session stability and encrypted recovery.",
   "changes": [
-    "Distinguish literal data from executable words in supported Bash, Zsh, CMD and PowerShell terminal inspection commands.",
-    "Preserve explicit device restrictions and existing conservative checks for dynamic or unsupported syntax.",
-    "Report matching rule IDs and distinguish a static pattern match from verified destructive execution.",
-    "Cover native terminal starts, syntax-only checks and destructive-rule verdict regressions on Linux, macOS and Windows."
+    "Keep an authorized desktop session alive when the native runtime explicitly confirms that expired pointer movement or scrolling was discarded before dispatch.",
+    "Preserve strict acknowledgement, sequence, consent and Stop checks for all uncertain or discrete input.",
+    "Bound repeated automatic encrypted-verification conflicts and reuse a fresh descriptor without extending its lifetime.",
+    "Prioritize responsive 720p30 in automatic interactive control, retain explicit Sharp quality and expose measured decoder and dropped-frame diagnostics."
   ]
 }
