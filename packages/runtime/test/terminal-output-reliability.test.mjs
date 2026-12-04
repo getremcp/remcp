@@ -94,12 +94,22 @@ test('start_process does not silently consume unseen lines in a large initial bu
   const pid=started.structuredContent.pid;
   const got=[started.structuredContent.output,started.structuredContent.partial].filter(Boolean).join('\n').split('\n').filter(Boolean);
   try{
-    for(let i=0;i<30;i++){
+    // Each activity can wake the reader after just one line, especially
+    // on Windows. Bound elapsed time and total calls, not an assumed
+    // number of lines per wake-up. Require real exit AND drained output.
+    const deadline=performance.now()+15000;
+    let drained=false;
+    for(let i=0;i<2000&&performance.now()<deadline;i++){
       const read=await invokeTool('read_process_output',{pid,length:200,timeout_ms:100});
       assert.equal(isError(read),false,body(read));
       if(read.structuredContent.output)got.push(...read.structuredContent.output.split('\n').filter(Boolean));
-      if(read.structuredContent.exited&&!read.structuredContent.hasMore)break;
+      if(read.structuredContent.exited&&!read.structuredContent.hasMore){
+        assert.equal(read.structuredContent.exitCode,0,body(read));
+        drained=true;
+        break;
+      }
     }
+    assert.ok(drained,'process and streams must complete; received '+got.length+' of 500 lines');
     assert.deepEqual(got,Array.from({length:500},(_,i)=>String(i+1)));
   }finally{await invokeTool('force_terminate',{pid});}
 });
