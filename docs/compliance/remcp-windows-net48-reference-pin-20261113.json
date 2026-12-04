@@ -1,0 +1,22 @@
+{
+  "schema": "remcp-windows-net48-reference-pin/v1",
+  "packageId": "Microsoft.NETFramework.ReferenceAssemblies.net48",
+  "version": "1.0.3",
+  "framework": "net48",
+  "source": "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg",
+  "archive": {
+    "name": "microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg",
+    "sizeBytes": 20997929,
+    "sha512": "5d62a0c9e35a74d71341a215bd007c06b74236b11aafa7e8fdd7b539d41167d1c5cb48dc05268cf08579abae196a6a6c4a70bc0254ec002686654ba8170e3544"
+  },
+  "files": {
+    "mscorlib.dll": "6b35530467b914b0b195146ca1d1485ddd219afaad6461103f16f54e952f75a9",
+    "System.dll": "2fe343569f794f2ca92ee14a41875571a9f21bf92637b8f8ee86306534209cca",
+    "System.Core.dll": "94a1fc97eb0d36f13acd209bb7207da504c8be10caf7e5096b2c46e671dc6fe2",
+    "Accessibility.dll": "04fec91af13db6d60702872f1d304bd590ba18476c5378a1be95f4239dd8dfa3",
+    "UIAutomationClient.dll": "ee9088d200437ec0ace591eb262872d6af467961fb6a8b2b3d725fdedb9cde4c",
+    "UIAutomationTypes.dll": "1f9597f27d80a7707a6fb5052e5d904ac283749378c5844004afefa9013136c8"
+  },
+  "signatureStatus": "package contains NuGet .signature.p7s; signature trust verification is a separate QA check",
+  "distribution": "ReMCP native QA/build inputs only; never shipped as runtime binaries"
+}

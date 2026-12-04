@@ -168,7 +168,19 @@ function Test-ReMCPRelease {
       if ($Explain) { Write-Host "ReMCP verification failed: CLI version expected=$expectedVersion actual='$reported' exit=$cliExit." }
       return $false
     }
-    if ($client.remcpWindowsInterop -eq 1) { $verified = [string](& $node $cliEntry doctor --integrity-only 2>$null); if ($LASTEXITCODE -ne 0 -or $verified.Trim() -ne 'verified') { return $false } }
+    $clientInterop = [int]$client.remcpWindowsInterop
+    $runtimeInterop = [int]$runtime.remcpWindowsInterop
+    if ($clientInterop -ne $runtimeInterop -or $clientInterop -notin @(0, 1, 2)) {
+      if ($Explain) { Write-Host 'ReMCP verification failed: incompatible Windows helper manifests.' }
+      return $false
+    }
+    if ($clientInterop -in @(1, 2)) {
+      $verified = [string](& $node $cliEntry doctor --integrity-only 2>$null)
+      if ($LASTEXITCODE -ne 0 -or $verified.Trim() -ne 'verified') {
+        if ($Explain) { Write-Host 'ReMCP verification failed: Windows helper integrity check failed.' }
+        return $false
+      }
+    }
     return $true
   } catch {
     if ($Explain) { Write-Host ("ReMCP verification failed: " + [string]$_.Exception.Message) }

@@ -111,9 +111,9 @@ async function waitForInitialOutput(session, timeoutMs) {
 
 export async function startProcessTool(args, extra = {}) {
   const command = requireString(args.command, 'command');
-  const verdict = assertAllowedCommand(command);
-  const timeoutMs = clampInteger(args.timeout_ms, 500, 0, 120000);
   const shell = shellCommand();
+  const verdict = assertAllowedCommand(command, { shell });
+  const timeoutMs = clampInteger(args.timeout_ms, 500, 0, 120000);
   // `detached` gives the child its own process group so a session can be stopped as a
   // tree; a pipeline such as `sleep 20 | cat` otherwise survives force_terminate.
   const child = spawn(shell, shellArgs(command, shell), {

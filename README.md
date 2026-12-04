@@ -37,6 +37,7 @@
   <a href="docs/TOOLS.md">Tool reference</a> ·
   <a href="https://remcp.site/security">Security</a> ·
   <a href="./SECURITY.md">Report vulnerabilities privately</a> ·
+  <a href="CODE_SIGNING_POLICY.md">Code signing policy (unsigned)</a> ·
   <a href="https://remcp.site/privacy">Privacy</a> ·
   <a href="https://remcp.site/support">Support</a>
 </p>

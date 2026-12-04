@@ -165,10 +165,16 @@ in `~/.config/remcp/runtime.json`. `--describe` always reports the current state
   against the resolved real path of the deepest existing ancestor rather than the lexical string, so
   `<allowed>/link -> /etc` cannot be used to read or write outside the allowed directories.
   `allowedRoots: ["/"]` means the whole filesystem and works as written.
-- **Command guardrail.** `dangerousCommands` defaults to `block`: a catastrophic command is refused
-  before execution. Operators can explicitly choose `warn` to run it with an advisory note or `allow`
-  to disable the built-in guardrail. Rules match the *command word* of each shell segment, so
-  `grep -n format README.md` is never affected. User `blockedCommands` entries are always enforced.
+- **Command guardrail.** `dangerousCommands` defaults to `block`: commands matching destructive
+  patterns are refused before execution. In restricted mode, explicit `blockedCommands` entries
+  are checked against the original input. For terminal starts, a bounded shell-aware recognizer
+  distinguishes literal data from executable words in supported read-only operations on Bash,
+  Zsh, CMD and PowerShell. Unknown or dynamic syntax retains the existing conservative checks.
+  A rule match is a safety decision, not proof that arbitrary interpreter code would cause damage.
+  Refusals report the matching rule IDs. For inspection, prefer `read_file`,
+  `read_multiple_files`, `hash_file`, and `get_file_info`; use a direct shell syntax check for
+  script validation rather than combining it with arbitrary interpreter code. The built-in
+  guardrail remains advisory in `warn` mode and disabled only by an explicit local operator choice.
 - **A bad configuration is loud.** If `runtime.json` cannot be parsed, the device refuses to start and
   says why, instead of quietly dropping your `allowedRoots` and re-enabling usage metrics.
 - **Secret masking.** `list_processes` masks command arguments that look like tokens, passwords, or
@@ -263,7 +269,7 @@ MCP server.
 | Telemetry | opt-out, 51 event names, remote feature flags, A/B assignment, third-party processor | opt-out, whitelisted event schema, no endpoint, no flags |
 | Package footprint | 3.78 MB unpacked, 249 files | small first-party runtime package; no bundled browser or document-rendering stack |
 | `read_file` | also fetches arbitrary URLs (SSRF surface) | local files only; `read_binary` transfers any file as base64 |
-| Command guardrails | always on, 32 substring-blocked commands, advisory; also refuses read-only mentions | `warn` by default (never blocks), `allow`/`block` opt-in, command-word matching |
+| Command guardrails | always on, 32 substring-blocked commands, advisory; also refuses read-only mentions | `block` by default, configurable local policy, shell-aware literal inspection |
 | Confinement | always on, checked against the lexical path | opt-in, checked against the resolved real path |
 | Local history | writes tool arguments to disk unredacted | none |
 | Images | file preview UI in a specific client | `read_image` returns the image to any MCP client |

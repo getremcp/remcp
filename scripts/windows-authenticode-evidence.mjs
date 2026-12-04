@@ -16,7 +16,10 @@ export function quotePowerShellLiteral(value) {
 export function verifyNativeWindowsSignatureEvidence(item, observed, approvedThumbprints) {
   if (!validHash(item?.sha256) || item?.signatureStatus !== 'Valid' ||
       !validThumbprint(item?.signerThumbprint) || observed?.status !== 'Valid' ||
-      !validHash(observed?.sha256) || !validThumbprint(observed?.thumbprint)) {
+      !validHash(observed?.sha256) || !validThumbprint(observed?.thumbprint) ||
+      observed?.signatureType !== 'Authenticode' ||
+      observed?.codeSigningEku !== true ||
+      !validThumbprint(observed?.timestampThumbprint)) {
     throw new Error('Native Windows Authenticode verification failed');
   }
   const observedThumb = observed.thumbprint.toUpperCase();
@@ -55,10 +58,12 @@ export function verifyWindowsNativeSignatures(entries, approvedSha1, {
   }
   const seen = new Set();
   for (const entry of entries) {
-    if (!entry || typeof entry.path !== 'string' || seen.has(entry.path)) {
+    if (!entry || typeof entry.path !== 'string' ||
+        !path.win32.isAbsolute(entry.path) || !/\.dll$/i.test(entry.path) ||
+        seen.has(path.win32.normalize(entry.path).toUpperCase())) {
       throw new Error('Missing or duplicate Windows native helper');
     }
-    seen.add(entry.path);
+    seen.add(path.win32.normalize(entry.path).toUpperCase());
     const file = quotePowerShellLiteral(entry.path);
     const script = [
       "$ErrorActionPreference='Stop'",
@@ -66,7 +71,11 @@ export function verifyWindowsNativeSignatures(entries, approvedSha1, {
       '$sig=Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop',
       '$digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash',
       "$thumb=if($sig.SignerCertificate){$sig.SignerCertificate.Thumbprint}else{''}",
-      '[PSCustomObject]@{status=[string]$sig.Status;thumbprint=[string]$thumb;sha256=[string]$digest} | ConvertTo-Json -Compress',
+      "$stamp=if($sig.TimeStamperCertificate){$sig.TimeStamperCertificate.Thumbprint}else{''}",
+      '$eku=@()',
+      "$eku=if($sig.SignerCertificate){@($sig.SignerCertificate.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.37'} | ForEach-Object {$_.EnhancedKeyUsages | ForEach-Object {$_.Value}})}else{@()}",
+      "$codeSigningEku=($eku -contains '1.3.6.1.5.5.7.3.3')",
+      '[PSCustomObject]@{status=[string]$sig.Status;signatureType=[string]$sig.SignatureType;thumbprint=[string]$thumb;timestampThumbprint=[string]$stamp;codeSigningEku=[bool]$codeSigningEku;sha256=[string]$digest} | ConvertTo-Json -Compress',
     ].join(';');
     const result = run(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
       encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024, windowsHide: true,

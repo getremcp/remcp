@@ -1,0 +1,19 @@
+{
+  "schema": "remcp-windows-roslyn-toolchain-pin/v1",
+  "sdkVersion": "10.0.404",
+  "sdkChannel": "10.0",
+  "sdkReleaseDate": "2026-11-10",
+  "source": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json",
+  "archive": {
+    "name": "dotnet-sdk-10.0.404-win-x64.zip",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip",
+    "sha512": "330ddd2665b43cd2e428216a0d8ea1ac7bb19b5434fdc530e62010dc3b52823a620bf95489d628e1ed6f5122401793ee4887cca4a019122361a1231497f632ee",
+    "sizeBytes": 303618098,
+    "extractedFileCount": 5578,
+    "extractedBytes": 812144112,
+    "extractedTreeSha256": "1335baea7f56e603ee7126b1dcfaae9a9bed8c5bf4ac69cd95ca6b48585c8b91"
+  },
+  "dotnetExeSha256": "0a1b7ca731245de1f267a9c3c4d1ef8705e0821923fcdd6e0d61c31132f51240",
+  "roslynCscDllSha256": "ba32863cd72d260295d739ed26cd1019994fef9d14e171dbfb9bfd298f7db226",
+  "status": "QA-only, no released package modifications or authorizing publisher signature"
+}

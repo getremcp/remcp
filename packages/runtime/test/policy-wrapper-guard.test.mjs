@@ -26,6 +26,9 @@ test('catastrophic commands stay blocked through shell utility wrappers', () => 
   ]) {
     const decision = checkCommand(command);
     assert.equal(decision.blocked, true, `guardrail bypass: ${command}`);
+    for (const shell of ['/bin/bash', '/bin/zsh', 'cmd.exe', 'powershell.exe']) {
+      assert.deepEqual(checkCommand(command, { shell }), decision, `${shell}: ${command}`);
+    }
   }
 });
 

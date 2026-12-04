@@ -1,0 +1,124 @@
+# Public read-only Windows C# QA: no signing, installing, publishing or DLL uploads.
+name: Windows native reproducibility (unsigned QA)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-qa:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact public main commit without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use reviewed Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.23.3
+      - name: Download and verify immutable Microsoft build dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Only public main may run unsigned native QA' }
+          $sdk = Get-Content 'docs/compliance/remcp-windows-roslyn-sdk-pin-20261113.json' -Raw | ConvertFrom-Json
+          $ref = Get-Content 'docs/compliance/remcp-windows-net48-reference-pin-20261113.json' -Raw | ConvertFrom-Json
+          if ($sdk.schema -cne 'remcp-windows-roslyn-toolchain-pin/v1' -or
+              $sdk.sdkVersion -cne '10.0.404' -or
+              $ref.schema -cne 'remcp-windows-net48-reference-pin/v1' -or
+              $ref.version -cne '1.0.3') { throw 'Unreviewed native input policy' }
+          if ($sdk.archive.url -cne 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip' -or
+              $ref.source -cne 'https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg') {
+            throw 'Unexpected source for pinned Microsoft dependencies'
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'remcp-windows-native-public-qa'
+          if (Test-Path -LiteralPath $stage) { throw 'Owned native QA directory collision' }
+          $null = New-Item -ItemType Directory -Path $stage
+          $sdkZip = Join-Path $stage 'sdk.zip'
+          $refZip = Join-Path $stage 'refs.nupkg'
+          $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+          function Get-VerifiedArchive($uri,$file,$size,$sha512) {
+            & $curl --fail --location --retry 2 --connect-timeout 15 --max-time 300 --silent --show-error --output $file $uri
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned archive download failed' }
+            $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA512).Hash.ToLowerInvariant()
+            if ((Get-Item -LiteralPath $file).Length -ne [long]$size -or $actual -cne $sha512) {
+              throw 'Pinned archive size/SHA-512 mismatch'
+            }
+          }
+          Get-VerifiedArchive $sdk.archive.url $sdkZip $sdk.archive.sizeBytes $sdk.archive.sha512
+          Get-VerifiedArchive $ref.source $refZip $ref.archive.sizeBytes $ref.archive.sha512
+          $refs = Join-Path $stage 'net48-references'
+          $null = New-Item -ItemType Directory -Path $refs
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          & $tar -xf $refZip -C $refs
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned reference extraction failed' }
+          "REMCP_NATIVE_QA_STAGE=$stage" >> $env:GITHUB_ENV
+      - name: Rebuild exact 10 ReMCP helpers twice and attest SDK closure
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = $env:REMCP_NATIVE_QA_STAGE
+          if (!$stage -or !(Test-Path -LiteralPath $stage)) { throw 'Verified QA input directory missing' }
+          $version = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
+          $reportFile = Join-Path $stage 'native-reproducibility.json'
+          $arguments = @(
+            'scripts/windows-roslyn-deterministic-qa.mjs',
+            '--sdk-archive', (Join-Path $stage 'sdk.zip'),
+            '--ref-root', (Join-Path $stage 'net48-references'),
+            '--ref-archive', (Join-Path $stage 'refs.nupkg'),
+            '--client-root', (Join-Path $env:GITHUB_WORKSPACE 'packages/client'),
+            '--runtime-root', (Join-Path $env:GITHUB_WORKSPACE 'packages/runtime'),
+            '--version', $version,
+            '--require-sdk-closure', '--require-portable-refs', '--require-repeatable'
+          )
+          & node.exe @arguments > $reportFile
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native Roslyn QA rejected input or output' }
+          $report = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
+          $pin = Get-Content 'docs/compliance/remcp-windows-roslyn-sdk-pin-20261113.json' -Raw | ConvertFrom-Json
+          if ($report.schema -cne 'remcp-windows-roslyn-deterministic-evidence/v1' -or
+              $report.version -cne $version -or $report.helperCount -ne 10 -or
+              !$report.allRepeatable -or !$report.sdkExecutionTreeAttested -or
+              !$report.portableReferencesVerified -or $report.signatureVerified -ne $false -or
+              $report.releaseAuthorized -ne $false -or
+              $report.sdkExecutionFileCount -ne $pin.archive.extractedFileCount -or
+              $report.sdkExecutionTreeSha256 -cne $pin.archive.extractedTreeSha256) {
+            throw 'Native QA evidence fails mandatory unsigned-only policy'
+          }
+          $ids = @('owned-job','audio','cursor','displays','foreground','msaa','pointer',
+                   'ui-mouse','window-action','window-list') | Sort-Object
+          $actual = @($report.records | ForEach-Object { $_.id } | Sort-Object)
+          if (@(Compare-Object $ids $actual).Count -ne 0) { throw 'Incomplete native helper set' }
+          foreach ($item in $report.records) {
+            if ($item.build1Sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                $item.build1Sha256 -cne $item.build2Sha256) {
+              throw 'One or more native DLLs failed deterministic byte comparison'
+            }
+          }
+          $sha = (Get-FileHash -LiteralPath $reportFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            '## ReMCP public Windows native build — UNSIGNED QA, not a release',
+            '',
+            "- Commit: $env:GITHUB_SHA",
+            "- Version: $version",
+            "- SDK files attested: $($report.sdkExecutionFileCount)",
+            "- Repeated build outputs matching: $($report.helperCount)/10",
+            "- Evidence JSON SHA-256: $sha",
+            '- No signing, publication, installation, release approval or Kaspersky acceptance.',
+            '',
+            '| Helper | Pre-sign SHA-256 |',
+            '| --- | --- |'
+          ) | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          foreach ($item in $report.records) {
+            "| $($item.id) | $($item.build1Sha256) |" |
+              Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+      - name: Preserve inspectable QA JSON only (never upload DLLs)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remcp-windows-native-unsigned-qa
+          path: ${{ runner.temp }}/remcp-windows-native-public-qa/native-reproducibility.json
+          if-no-files-found: error
+          retention-days: 14

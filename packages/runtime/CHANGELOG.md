@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.280 — 2026-12-04
+
+**Shell-aware command policy and read-only inspection reliability.**
+
+- Correct literal text classification for supported read-only commands in Bash, Zsh, CMD and PowerShell.
+- Preserve local blocked-command rules and conservative checks for unsupported interpreter code.
+- Identify matching policy rules in refusal messages without recommending disabling protection.
+- Add native shell execution and policy regression tests across Linux, macOS and Windows.
+
 ## 0.2.279 — 2026-12-02
 
 **Scoped maintenance approvals and recoverable quarantine.**

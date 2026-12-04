@@ -2,6 +2,7 @@ import path from 'node:path';
 import { runtimeConfig } from './config.mjs';
 import { recordEvent } from './telemetry.mjs';
 import { fail } from './util.mjs';
+import { literalReadOnlyPolicyView } from './policy-literal-context.mjs';
 
 // Built-in hardening rules for catastrophic host-level commands. The default is `block`:
 // fresh installations refuse these commands before execution. Operators can explicitly choose
@@ -124,26 +125,35 @@ function nestedExecutionIsDangerous(command) {
   return (shell || INTERPRETER_EXECUTION.test(normalized)) && CATASTROPHIC_TEXT.test(normalized);
 }
 
-export function checkCommand(command) {
+function builtinFindings(input) {
+  const commands = [input, ...nestedCommandValues(input)];
+  const findings = [];
+  for (const part of commands.flatMap(segments)) {
+    const matchText = matchingText(part);
+    const word = commandWord(part);
+    for (const rule of DANGEROUS_RULES) {
+      const matches = rule.anySegment ? rule.anySegment.test(matchText) : Boolean(word && rule.commands?.test(word) && rule.args(matchText));
+      if (matches) findings.push({ id: rule.id, description: rule.description, source: 'builtin' });
+    }
+  }
+  if (nestedExecutionIsDangerous(matchingText(input))) findings.push({ id: 'nested-catastrophic-command', description: 'nested shell or interpreter text matches a potentially destructive pattern; static analysis cannot establish safety', source: 'builtin' });
+  return findings;
+}
+
+export function checkCommand(command, { shell } = {}) {
   if (runtimeConfig.unrestricted) return { warned: false, mode: 'allow', unrestricted: true, findings: [] };
   const normalized = normalize(command);
-  const nested = nestedCommandValues(normalized);
-  const commands = [normalized, ...nested];
-  const parts = commands.flatMap(segments);
   const findings = [];
   for (const blocked of runtimeConfig.blockedCommands) {
     if (normalized.toLowerCase().includes(blocked.toLowerCase())) findings.push({ id: 'policy', description: blocked, source: 'device-policy' });
   }
   if (runtimeConfig.dangerousCommands !== 'allow') {
-    for (const part of parts) {
-      const matchText = matchingText(part);
-      const word = commandWord(part);
-      for (const rule of DANGEROUS_RULES) {
-        const matches = rule.anySegment ? rule.anySegment.test(matchText) : Boolean(word && rule.commands?.test(word) && rule.args(matchText));
-        if (matches) findings.push({ id: rule.id, description: rule.description, source: 'builtin' });
-      }
-    }
-    if (nestedExecutionIsDangerous(matchingText(normalized))) findings.push({ id: 'nested-catastrophic-command', description: 'executes a catastrophic command through a shell or interpreter', source: 'builtin' });
+    const original = builtinFindings(normalized);
+    // Reconsider only existing built-in matches, and only with a proven literal
+    // read-only view. Unknown syntax retains the original findings verbatim.
+    // Explicit device-policy restrictions always inspect the original input.
+    const view = original.length && shell ? literalReadOnlyPolicyView(command, shell) : null;
+    findings.push(...(view === null ? original : builtinFindings(view)));
   }
   if (!findings.length) return { warned: false, mode: runtimeConfig.dangerousCommands };
   const unique = [...new Map(findings.map(item => [item.id + item.description, item])).values()];
@@ -153,11 +163,12 @@ export function checkCommand(command) {
   return { blocked: true, mode: runtimeConfig.dangerousCommands, findings: unique };
 }
 
-export function assertAllowedCommand(command) {
-  const verdict = checkCommand(command);
+export function assertAllowedCommand(command, context) {
+  const verdict = checkCommand(command, context);
   if (verdict.blocked) {
     const detail = verdict.findings.map(item => item.description).join(', ');
-    fail(`Command blocked by ReMCP device policy (${detail}). Set REMCP_RUNTIME_BLOCKED_COMMANDS to adjust the device list, or REMCP_RUNTIME_DANGEROUS_COMMANDS=allow to disable the built-in catastrophic-command guardrail.`);
+    const rules = [...new Set(verdict.findings.map(item => item.id))].join(', ');
+    fail(`Command blocked by ReMCP device policy (${detail}). Rules: ${rules}. The requested operation was not executed. For read-only inspection, use the appropriate filesystem or diagnostic tools, or ask the device administrator to review the reported rule.`);
   }
   if (verdict.warned) {
     const detail = verdict.findings.map(item => item.description).join(', ');

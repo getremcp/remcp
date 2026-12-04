@@ -1,9 +1,10 @@
 {
-  "version": "0.2.279",
-  "title": "Scoped maintenance approvals and recoverable quarantine.",
+  "version": "0.2.280",
+  "title": "Shell-aware command policy and read-only inspection reliability.",
   "changes": [
-    "Add opt-in Linux maintenance scanning, recoverable quarantine, and separate restoration approvals.",
-    "Require independent local and server opt-ins plus explicit confirmation for permanent quarantine deletion.",
-    "Preserve the default runtime catalog, strict device ownership, replay protection, and verified action receipts."
+    "Distinguish literal data from executable words in supported Bash, Zsh, CMD and PowerShell terminal inspection commands.",
+    "Preserve explicit device restrictions and existing conservative checks for dynamic or unsupported syntax.",
+    "Report matching rule IDs and distinguish a static pattern match from verified destructive execution.",
+    "Cover native terminal starts, syntax-only checks and destructive-rule verdict regressions on Linux, macOS and Windows."
   ]
 }
