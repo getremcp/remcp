@@ -22,7 +22,7 @@ async function fixture(fn){
 }
 test('cleanup scope is explicit, Linux-only, and never unrestricted',()=>{
  assert.deepEqual(cleanupRoots('["/","/etc"]'),[]);
- assert.deepEqual(cleanupRoots('["/tmp/example"]'),['/tmp/example']);
+ assert.deepEqual(cleanupRoots('["/tmp/example"]'),process.platform==='win32'?[]:['/tmp/example']);
  assert.equal(cleanupAvailable({localRoots:['/tmp/example'],allowedRoots:['/tmp/example'],unrestricted:true}),false);
  assert.equal(cleanupAvailable({localRoots:['/tmp/example'],allowedRoots:['/home/user'],platform:'linux'}),false);
 });

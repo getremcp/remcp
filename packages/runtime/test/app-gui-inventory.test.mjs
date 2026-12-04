@@ -27,7 +27,7 @@ test('XDG parser reads only the main Desktop Entry and never executes Exec',()=>
   assert.deepEqual(parseDesktopEntry('[Desktop Entry]\nType=Application\nName=Editor\nExec=/usr/bin/gedit --new-window'),{name:'Editor',process_hint:'gedit'});
   assert.deepEqual(parseDesktopEntry(entry('Widget')+'[Desktop Action Evil]\nName=Password'),{name:'Widget',process_hint:'not-executed'});
 });
-test('XDG inventory follows home/system precedence, hidden tombstones and TryExec',async()=>{
+test('XDG inventory follows home/system precedence, hidden tombstones and TryExec',{skip:process.platform==='win32'?'native POSIX XDG path fixture':false},async()=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'remcp-xdg-gui-'));
   const local=path.join(root,'home'),global=path.join(root,'system');
   const dirL=path.join(local,'applications'),dirG=path.join(global,'applications');

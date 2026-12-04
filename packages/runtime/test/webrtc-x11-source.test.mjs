@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {webRtcWorkerAvailable} from '../src/extended/desktop-webrtc-bridge.mjs';
-test('native X11 worker requires a local display and refuses Wayland override',t=>{
+test('native X11 worker requires a local display and refuses Wayland override',{skip:process.platform==='win32'?'POSIX worker path and mode fixture':false},t=>{
   const directory=mkdtempSync(path.join(os.tmpdir(),'remcp-x11-source-'));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
   const script=path.join(directory,'worker.py');

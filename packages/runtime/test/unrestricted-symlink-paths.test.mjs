@@ -10,7 +10,7 @@ const real = join(root, 'real');
 mkdirSync(real, { recursive: true });
 writeFileSync(join(real, 'file.txt'), 'delete me\n');
 const alias = join(root, 'alias');
-symlinkSync(real, alias, 'dir');
+if (process.platform !== 'win32') symlinkSync(real, alias, 'dir');
 
 const { invokeTool } = await import('../src/invoke.mjs');
 

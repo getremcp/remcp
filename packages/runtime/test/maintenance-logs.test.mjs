@@ -21,13 +21,17 @@ test('incomplete or malformed data is not reported as absence of errors',()=>{
 });
 test('fixed executable, bounded journal sample and explicit opt-in',async()=>{
  let args;
- const r=await readMaintenanceLogs({enabled:true,platform:'linux',run:async(...a)=>{args=a;return {stdout:line('disk full'),stderr:''}}});
+ const r=await readMaintenanceLogs({enabled:true,platform:'linux',exists:()=>true,run:async(...a)=>{args=a;return {stdout:line('disk full'),stderr:''}}});
  assert.equal(args[0],'/usr/bin/journalctl');
  assert.deepEqual(args[1],['--no-pager','--since=-24h','--priority=warning','--lines=200','--output=json','--output-fields=MESSAGE,PRIORITY']);
  assert.equal(args[2].shell,false);assert.equal(args[2].timeout,10000);
  assert.equal(r.source,'accessible-systemd-journal');
  assert.equal(r.coverage,'accessible_entries_only');
- await assert.rejects(readMaintenanceLogs({enabled:true,platform:'linux',run:async()=>({stdout:'',stderr:'Permission denied'})}));
+ await assert.rejects(readMaintenanceLogs({enabled:true,platform:'linux',exists:()=>true,run:async()=>({stdout:'',stderr:'Permission denied'})}));
  await assert.rejects(readMaintenanceLogs({enabled:false,platform:'linux',run:()=>{throw Error('must not run')}}));
  await assert.rejects(readMaintenanceLogs({enabled:true,platform:'darwin',run:()=>{throw Error('must not run')}}));
+});
+
+test('missing fixed Linux executable refuses before launch',async()=>{
+ await assert.rejects(readMaintenanceLogs({enabled:true,platform:'linux',exists:()=>false,run:()=>{throw Error('must not run')}}),/journal_unavailable/);
 });

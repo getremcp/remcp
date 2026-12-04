@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { fileSymlinkSkip } from './fixtures/symlink-capability.mjs';
+const fileLinkUnavailable = fileSymlinkSkip();
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +16,7 @@ mkdirSync(inside, { recursive: true });
 mkdirSync(outside, { recursive: true });
 writeFileSync(join(outside, 'secret.txt'), 'TOP SECRET\n');
 writeFileSync(join(inside, 'kept.txt'), 'TOP SECRET inside\n');
-symlinkSync(outside, join(inside, 'escape'));
+symlinkSync(outside, join(inside, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
 process.env.REMCP_RUNTIME_ALLOWED_ROOTS = inside;
 
 const { invokeTool } = await import('../src/invoke.mjs');
@@ -34,7 +36,7 @@ test('replace_in_files cannot rewrite a file outside the allowed root', async ()
   assert.equal(readFileSync(join(inside, 'kept.txt'), 'utf8'), 'PWNED inside\n', 'the file inside the root is still rewritten');
 });
 
-test('write_file refuses a dangling final symlink', async () => {
+test('write_file refuses a dangling final symlink', {skip:fileLinkUnavailable}, async () => {
   const link = join(inside, 'dangling');
   const outsideFile = join(outside, 'created-through-link.txt');
   symlinkSync(outsideFile, link);
@@ -45,7 +47,7 @@ test('write_file refuses a dangling final symlink', async () => {
 
 test('write_file refuses a symlinked parent while creating a new file', async () => {
   const parentLink = join(inside, 'parent-link');
-  symlinkSync(outside, parentLink);
+  symlinkSync(outside, parentLink, process.platform === 'win32' ? 'junction' : 'dir');
   const result = await invokeTool('write_file', { path: join(parentLink, 'created.txt'), content: 'PWNED' });
   assert.equal(isError(result), true);
   assert.equal(existsSync(join(outside, 'created.txt')), false);
@@ -61,7 +63,7 @@ test('a direct call on a symlink outside the root is refused', async () => {
 
 test('move_to_trash refuses a symlinked fallback trash directory', async () => {
   const trashLink = join(inside, '.remcp-trash');
-  symlinkSync(outside, trashLink);
+  symlinkSync(outside, trashLink, process.platform === 'win32' ? 'junction' : 'dir');
   const source = join(inside, 'trash-source.txt');
   writeFileSync(source, 'keep me\n');
   const result = await invokeTool('move_to_trash', { source });
@@ -70,7 +72,7 @@ test('move_to_trash refuses a symlinked fallback trash directory', async () => {
   assert.equal(existsSync(join(outside, 'keep me.txt')), false);
 });
 
-test('archive creation refuses descendant symlinks instead of dereferencing them', async () => {
+test('archive creation refuses descendant symlinks instead of dereferencing them', {skip:fileLinkUnavailable}, async () => {
   const archiveRoot = join(inside, 'archive-source');
   mkdirSync(archiveRoot, { recursive: true });
   writeFileSync(join(outside, 'archive-secret.txt'), 'outside archive secret\n');

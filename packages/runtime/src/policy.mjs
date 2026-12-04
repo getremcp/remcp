@@ -140,13 +140,18 @@ function builtinFindings(input) {
   return findings;
 }
 
-export function checkCommand(command, { shell } = {}) {
-  if (runtimeConfig.unrestricted) return { warned: false, mode: 'allow', unrestricted: true, findings: [] };
-  const normalized = normalize(command);
+function devicePolicyFindings(normalized) {
   const findings = [];
   for (const blocked of runtimeConfig.blockedCommands) {
     if (normalized.toLowerCase().includes(blocked.toLowerCase())) findings.push({ id: 'policy', description: blocked, source: 'device-policy' });
   }
+  return findings;
+}
+
+export function checkCommand(command, { shell } = {}) {
+  if (runtimeConfig.unrestricted) return { warned: false, mode: 'allow', unrestricted: true, findings: [] };
+  const normalized = normalize(command);
+  const findings = devicePolicyFindings(normalized);
   if (runtimeConfig.dangerousCommands !== 'allow') {
     const original = builtinFindings(normalized);
     // Reconsider only existing built-in matches, and only with a proven literal
@@ -163,13 +168,23 @@ export function checkCommand(command, { shell } = {}) {
   return { blocked: true, mode: runtimeConfig.dangerousCommands, findings: unique };
 }
 
+function rejectPolicyFindings(findings) {
+  const detail = findings.map(item => item.description).join(', ');
+  const rules = [...new Set(findings.map(item => item.id))].join(', ');
+  fail(`Command blocked by ReMCP device policy (${detail}). Rules: ${rules}. The requested operation was not executed. For read-only inspection, use the appropriate filesystem or diagnostic tools, or ask the device administrator to review the reported rule.`);
+}
+
+// Only for a known, directly spawned data consumer, never a shell or an
+// arbitrary process. Explicit device policy continues to apply to its data.
+export function assertAllowedLiteralData(input) {
+  if (runtimeConfig.unrestricted) return;
+  const findings = devicePolicyFindings(normalize(input));
+  if (findings.length) rejectPolicyFindings(findings);
+}
+
 export function assertAllowedCommand(command, context) {
   const verdict = checkCommand(command, context);
-  if (verdict.blocked) {
-    const detail = verdict.findings.map(item => item.description).join(', ');
-    const rules = [...new Set(verdict.findings.map(item => item.id))].join(', ');
-    fail(`Command blocked by ReMCP device policy (${detail}). Rules: ${rules}. The requested operation was not executed. For read-only inspection, use the appropriate filesystem or diagnostic tools, or ask the device administrator to review the reported rule.`);
-  }
+  if (verdict.blocked) rejectPolicyFindings(verdict.findings);
   if (verdict.warned) {
     const detail = verdict.findings.map(item => item.description).join(', ');
     recordEvent('policy_warning', { reason: verdict.findings[0]?.id || 'builtin', success: true });

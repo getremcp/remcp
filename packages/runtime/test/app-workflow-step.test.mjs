@@ -13,9 +13,11 @@ const inspectedWeb={
   inspected:true,status:'inspected',target_id:'tab-a',host:'mail.google.com',
   controls:[{role:'button',name:'Compose'}],
 };
+// A synthetic HWND is required only by the Windows adapter contract.
+const nativeWindowId=process.platform==='win32'?{window_id:'12345'}:{};
 const nativeUi={
   inspected:true,status:'inspected',
-  window:{pid:72,app:'thunderbird',window_title:'Thunderbird',foreground_verified:true,
+  window:{pid:72,app:'thunderbird',window_title:'Thunderbird',foreground_verified:true,...nativeWindowId,
     controls:[{role:'button',name:'New message',id:'linux:72:compose'}]},
 };
 
@@ -210,6 +212,7 @@ test('native action requires current verified foreground and exact accessibility
     inspectGuidedWorkflow:async()=>nativeUi,
     uiAction:async opts=>{actions++;assert.deepEqual(opts,{
       action:'invoke',id:'linux:72:compose',pid:72,app:'thunderbird',
+      ...(process.platform==='win32'?{...nativeWindowId,window_title:'Thunderbird'}:{}),
       name:'New message',role:'button',semantic_only:true,strict_target_id:true
     });return {structuredContent:{action:'invoke',id:'linux:72:compose',pid:72,name:'New message',role:'button',backend:'accessibility'}};},
   });
@@ -221,7 +224,7 @@ test('native action requires current verified foreground and exact accessibility
 test('MacBook Notes focus readback is required before calling a guided step verified',async()=>{
   const p=planAppNavigation({app:'apple-notes',destination:'find_note'},{platform:'darwin'});
   const control={id:'mac:98993:r.1.11.0',role:'TextField',name:'search text field'};
-  const window={pid:98993,app:'Notes',window_title:'All iCloud',foreground_verified:true,controls:[control]};
+  const window={pid:98993,app:'Notes',window_title:'All iCloud',foreground_verified:true,...nativeWindowId,controls:[control]};
   let sent=0;
   const inspectGuidedWorkflow=async()=>({inspected:true,window});
   const uiAction=async()=>{sent++;return {structuredContent:{
@@ -258,7 +261,7 @@ test('macOS search value attestation is boolean only and never echoes a query',a
   const p=planAppNavigation({app:'apple-notes',destination:'find_note'},{platform:'darwin'});
   const control={id:'mac:98993:r.1.11.0',role:'TextField',name:'search text field'};
   const phrase='confidential personal search';
-  const base={inspected:true,window:{pid:98993,app:'Notes',foreground_verified:true,controls:[control]}};
+  const base={inspected:true,window:{pid:98993,app:'Notes',foreground_verified:true,...nativeWindowId,controls:[control]}};
   const response=async value_matches_after=>runGuidedStep(p,{step:'set_search_query',query:phrase},{
     inspectGuidedWorkflow:async()=>base,
     uiAction:async args=>{
@@ -473,4 +476,16 @@ test('guided native action propagates exact observed HWND without modifying Linu
   assert.equal(sent.window_id,'0xB009A');
   assert.equal(sent.window_title,'Thunderbird');
   assert.equal(sent.strict_target_id,true);
+});
+
+test('Windows guided action cannot proceed without a verified window handle',{skip:process.platform!=='win32'},async()=>{
+ let called=0;
+ const {window_id,...window}=nativeUi.window;
+ const result=await runGuidedStep(thunderbird,{step:'open_compose'},{
+  inspectGuidedWorkflow:async()=>({...nativeUi,window}),
+  uiAction:async()=>{called++;},
+ });
+ assert.equal(result.reason,'native_window_handle_unavailable');
+ assert.equal(result.status,'blocked');
+ assert.equal(called,0);
 });

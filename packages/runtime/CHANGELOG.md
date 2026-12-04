@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.282 — 2026-12-04
+
+**Terminal output reliability and native discovery.**
+
+- Bound escaped output pages before advancing cursors, retain late stdout and stderr until streams close, and honor negative-offset lengths.
+- Recognize additional bounded POSIX read-only forms and literal stdin for a fixed native data consumer; retain device restrictions and conservative arbitrary-session policy.
+- Decouple cached Windows desktop discovery refresh from browser capability polling; native actions still require fresh verification.
+- Correct platform-specific app paths and extend cross-platform regression coverage.
+
 ## 0.2.281 — 2026-12-04
 
 **Remote desktop input expiry receipts.**

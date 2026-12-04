@@ -108,3 +108,81 @@ test('real process output reconstructs complete Unicode across the initial page'
     assert.equal(got,expected);
   }finally{await invokeTool('force_terminate',{pid:initial.pid});}
 });
+
+test('escaped output is paginated before the cursor advances',async()=>{
+  const {invokeTool}=await import('../src/invoke.mjs');
+  const {liveConfig,applyLiveConfig}=await import('../src/config.mjs');
+  const previous=liveConfig('maxOutputBytes');
+  for(const cap of [1024,2*1024*1024]){
+    const s=session();
+    try{
+      applyLiveConfig('maxOutputBytes',cap);
+      const original='\u0001'.repeat(15500)+'MIDDLE😀'+'\u0002'.repeat(15500);
+      appendProcessOutput(s,original+'\n');
+      markProcessExited(s,0,null);
+      let got='';
+      for(let i=0;i<500;i++){
+        const reply=await invokeTool('read_process_output',{pid:s.pid,length:200});
+        assert.equal(reply.isError,undefined);
+        const data=reply.structuredContent;
+        assert.ok(data.output.length>0);
+        assert.doesNotMatch(data.output,/output truncated/);
+        assert.ok(data.output.isWellFormed());
+        assert.ok(reply.content.every(item=>item.type!=='text'||!item.text.includes('output truncated')));
+        got+=data.output;
+        if(!data.hasMore)break;
+      }
+      assert.equal(got,original);
+      assert.equal(hasNewOutput(s),false);
+    }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+  }
+});
+test('negative offsets respect length without consuming the cursor',()=>{
+  const s=session();
+  try{
+    appendProcessOutput(s,'one\ntwo\nthree\nfour\nfive\n');
+    assert.deepEqual(readOutputRange(s,-4,2).slice,['two','three']);
+    assert.deepEqual(readNewOutput(s,10,100),['one','two','three','four','five']);
+  }finally{markProcessExited(s,0,null);}
+});
+
+test('explicit peek reports only delivered lines and preserves the sequential cursor',async()=>{
+  const {invokeTool}=await import('../src/invoke.mjs');
+  const {liveConfig,applyLiveConfig}=await import('../src/config.mjs');
+  const previous=liveConfig('maxOutputBytes');
+  const s=session();
+  try{
+    applyLiveConfig('maxOutputBytes',1024);
+    const lines=Array.from({length:5},(_,i)=>String(i)+':'+String.fromCharCode(1).repeat(100));
+    appendProcessOutput(s,lines.join('\n')+'\n');
+    markProcessExited(s,0,null);
+    const peek=await invokeTool('read_process_output',{pid:s.pid,offset:-5,length:5});
+    assert.equal(peek.isError,undefined);
+    assert.equal(peek.structuredContent.output,lines[0]);
+    assert.match(peek.structuredContent.range,/^1-1 of 5 \(page limited/);
+    assert.equal(peek.structuredContent.explicitOffset,true);
+    assert.ok(peek.content.every(item=>item.type!=='text'||!item.text.includes('output truncated')));
+    assert.deepEqual(readNewOutput(s,10,10000),lines);
+  }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+});
+test('explicit oversized line is an identified Unicode-safe preview',async()=>{
+  const {invokeTool}=await import('../src/invoke.mjs');
+  const {liveConfig,applyLiveConfig}=await import('../src/config.mjs');
+  const previous=liveConfig('maxOutputBytes');
+  const s=session();
+  try{
+    applyLiveConfig('maxOutputBytes',1024);
+    const original='😀'.repeat(1000)+'tail';
+    appendProcessOutput(s,original+'\n');
+    markProcessExited(s,0,null);
+    const peek=await invokeTool('read_process_output',{pid:s.pid,offset:0,length:1});
+    const result=peek.structuredContent;
+    assert.equal(peek.isError,undefined);
+    assert.match(result.range,/^1-1 of 1 \(partial line preview/);
+    assert.ok(result.output.length>0&&result.output.length<original.length);
+    assert.ok(result.output.isWellFormed());
+    assert.ok(original.startsWith(result.output));
+    assert.ok(peek.content.every(item=>item.type!=='text'||!item.text.includes('output truncated')));
+    assert.deepEqual(readNewOutput(s,10,10000),[original]);
+  }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+});

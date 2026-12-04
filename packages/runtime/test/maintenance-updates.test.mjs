@@ -13,8 +13,12 @@ test('unknown output is not mistaken for no updates',()=>{
 });
 test('uses fixed executable and arguments, bounded timeout, never a shell or update/install',async()=>{
  let call;
- const result=await readAptUpdates({enabled:true,platform:'linux',run:async(...args)=>{call=args;return {stdout:'Listing...\n'}}});
+ const result=await readAptUpdates({enabled:true,platform:'linux',exists:()=>true,run:async(...args)=>{call=args;return {stdout:'Listing...\n'}}});
  assert.equal(call[0],'/usr/bin/apt');assert.deepEqual(call[1],['list','--upgradable']);assert.equal(call[2].shell,false);assert.equal(call[2].timeout,10000);assert.equal(result.count,0);
  await assert.rejects(readAptUpdates({enabled:false,platform:'linux',run:()=>{throw Error('must not run')}}));
  await assert.rejects(readAptUpdates({enabled:true,platform:'darwin',run:()=>{throw Error('must not run')}}));
+});
+
+test('missing fixed Linux executable refuses before launch',async()=>{
+ await assert.rejects(readAptUpdates({enabled:true,platform:'linux',exists:()=>false,run:()=>{throw Error('must not run')}}),/update_inventory_unavailable/);
 });

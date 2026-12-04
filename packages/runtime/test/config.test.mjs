@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fileSymlinkSkip } from './fixtures/symlink-capability.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,7 +52,7 @@ test('a change applies immediately and is written back to runtime.json', async (
   await assert.rejects(async () => setConfigValueTool({ key: 'allowedRoots', value: ['/'] }), /Unsupported setting/);
 });
 
-test('configuration persistence refuses a symlinked runtime.json', () => {
+test('configuration persistence refuses a symlinked runtime.json', {skip:fileSymlinkSkip()}, () => {
   const configPath = join(dir, 'runtime.json');
   const backupPath = join(dir, 'runtime.json.backup');
   const targetPath = join(dir, 'outside.json');

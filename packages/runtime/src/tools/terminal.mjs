@@ -2,8 +2,9 @@ import process from 'node:process';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { runtimeConfig } from '../config.mjs';
-import { assertAllowedCommand } from '../policy.mjs';
+import { statSync } from 'node:fs';
+import { liveConfig, runtimeConfig } from '../config.mjs';
+import { assertAllowedCommand, assertAllowedLiteralData } from '../policy.mjs';
 import { recordEvent } from '../telemetry.mjs';
 import {
   appendProcessOutput,
@@ -40,6 +41,21 @@ function shellCommand() {
   if (runtimeConfig.defaultShell) return runtimeConfig.defaultShell;
   if (process.platform === 'win32') return process.env.ComSpec || 'cmd.exe';
   return process.env.SHELL || '/bin/bash';
+}
+
+// Never infer stdin semantics from a shell command string or a PID. Only
+// a directly launched, fixed system cat binary with no arguments is a data
+// sink. All other children retain the original interactive command policy.
+const literalDataChildren = new WeakSet();
+function systemCat(command, shell) {
+  if (!['linux','darwin'].includes(process.platform) || command.trim() !== 'cat' ||
+      !/^\/(?:usr\/)?bin\/(?:bash|sh|dash|zsh|ksh)$/.test(shell)) return null;
+  const binary = process.platform === 'darwin' ? '/bin/cat' : '/usr/bin/cat';
+  try {
+    const stat = statSync(binary);
+    if (stat.isFile() && stat.uid === 0 && !(stat.mode & 0o022) && (stat.mode & 0o111)) return binary;
+  } catch {}
+  return null;
 }
 
 function usesWindowsCmd(shell) {
@@ -91,6 +107,13 @@ function terminalStructured(value, fallbackText) {
   return structured(bounded, fallbackText);
 }
 
+// Reserve room for the text mirror's header and optional warning. The same
+// page can be returned as either output or partial, whose cap is 64 KiB.
+function outputPageBudget(warning = '') {
+  return Math.max(8, Math.min(64 * 1024, liveConfig('maxOutputBytes')) -
+    256 - Buffer.byteLength(JSON.stringify(warning), 'utf8'));
+}
+
 // The start call promises initial output, not process completion. Return once
 // useful output arrives, keeping a short grace window so quick commands can
 // still report their real exit status without requiring a follow-up tool call.
@@ -116,7 +139,8 @@ export async function startProcessTool(args, extra = {}) {
   const timeoutMs = clampInteger(args.timeout_ms, 500, 0, 120000);
   // `detached` gives the child its own process group so a session can be stopped as a
   // tree; a pipeline such as `sleep 20 | cat` otherwise survives force_terminate.
-  const child = spawn(shell, shellArgs(command, shell), {
+  const dataConsumer = systemCat(command, shell);
+  const child = spawn(dataConsumer || shell, dataConsumer ? [] : shellArgs(command, shell), {
     cwd: process.cwd(),
     env: terminalChildEnvironment(),
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -134,7 +158,8 @@ export async function startProcessTool(args, extra = {}) {
     }
   });
   if (!child.pid) fail(`Could not start the command with ${shell}`);
-  const session = createProcessSession({ pid: child.pid, child, command, shell });
+  if (dataConsumer) literalDataChildren.add(child);
+  const session = createProcessSession({ pid: child.pid, child, command, shell, outputPending: true });
   child.remcpSession = session;
   recordEvent('session_started', { sessionKind: 'process', success: true });
 
@@ -161,10 +186,10 @@ export async function startProcessTool(args, extra = {}) {
     : `Process ${session.pid} is running.`;
   // Consume only what is actually returned. A burst can exceed the initial
   // response limit; the remainder must stay available via read_process_output.
-  const page = readNewOutput(session, 200, 32 * 1024);
+  const warning = verdict.note ? truncate(String(verdict.note), Math.min(8192, Math.floor(liveConfig('maxOutputBytes') / 4))) : '';
+  const page = readNewOutput(session, 200, 32 * 1024, outputPageBudget(warning));
   const partial = session.lastPartialRead ? page.pop() : '';
   const output = page.join('\n');
-  const warning = verdict.note ? String(verdict.note) : '';
   const rendered = [warning, headline, output, partial].filter(Boolean).join('\n');
   const status = describeSession(session);
   return terminalStructured({
@@ -189,24 +214,26 @@ export async function readProcessOutputTool(args, extra = {}) {
     // An explicit offset is a peek at a line range: it does not consume the new-output
     // cursor, so a caller can look at the tail and still read everything afterwards.
     // Zero-based from the first line the session produced; negative reads the last N.
-    const page = readOutputRange(session, Number(args.offset), maxLines);
+    const page = readOutputRange(session, Number(args.offset), maxLines, 32 * 1024, outputPageBudget());
     slice = page.slice;
     range = `${page.start}-${page.end} of ${page.total}`;
+    if (page.limited) range += page.partialLine
+      ? ' (partial line preview; use sequential read for full output)'
+      : ' (page limited by output budget; use sequential read for full output)';
   } else {
     // Wait for a process event, exit, cancellation or deadline. Repeated
     // 200ms wakeups multiplied unnecessarily across many concurrent sessions.
     if (timeoutMs && !hasNewOutput(session)) {
       const deadline = performance.now() + timeoutMs;
-      while (!hasNewOutput(session) && !session.exited && performance.now() < deadline) {
+      while (!hasNewOutput(session) && (!session.exited || session.outputPending) && performance.now() < deadline) {
         throwIfAborted(extra.signal);
         await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
       }
     }
     throwIfAborted(extra.signal);
     const before = Math.max(session.cursor, session.droppedLines);
-    // 32K code units keep each structured + text mirror below the 128K
-    // truncation boundary, even for multi-byte Unicode lines.
-    slice = readNewOutput(session, maxLines, 32 * 1024);
+    // Budget the escaped representation before advancing the cursor.
+    slice = readNewOutput(session, maxLines, 32 * 1024, outputPageBudget());
     advanceWaitWatermark(session);
     range = slice.length
       ? `${before + 1}-${before + slice.length} of ${totalLines(session)}`
@@ -220,7 +247,7 @@ export async function readProcessOutputTool(args, extra = {}) {
     range,
     output,
     explicitOffset:hasOffset,
-    hasMore:!hasOffset && hasNewOutput(session),
+    hasMore:!hasOffset && (hasNewOutput(session) || (session.exited && session.outputPending)),
   }, `${header}\n${output}`);
 }
 
@@ -275,7 +302,7 @@ export async function waitForProcessOutputTool(args, extra = {}) {
   const bufferedMatch = waiterMatches(slice, matcher);
   const deadline = performance.now() + timeoutMs;
   let matched = bufferedMatch;
-  while (!matched && !session.exited && performance.now() < deadline) {
+  while (!matched && (!session.exited || session.outputPending) && performance.now() < deadline) {
     throwIfAborted(extra.signal);
     await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
     throwIfAborted(extra.signal);
@@ -317,7 +344,8 @@ export async function interactWithProcessTool(args, extra = {}) {
   if (!session) fail(`No ReMCP session with pid ${pid}`);
   if (session.exited) fail(`Process ${pid} already exited`);
    const input = typeof args.input === 'string' ? args.input : fail('input must be a string');
-   assertAllowedCommand(input);
+   if (session.child && literalDataChildren.has(session.child)) assertAllowedLiteralData(input);
+   else assertAllowedCommand(input);
    const timeoutMs = clampInteger(args.timeout_ms, 1000, 0, 120000);
 
   throwIfAborted(extra.signal);
@@ -341,12 +369,12 @@ export async function interactWithProcessTool(args, extra = {}) {
   session.lastPartialRead = null;
   session.lastPartialLineIndex = null;
   const deadline = performance.now() + timeoutMs;
-  while (!hasNewOutput(session) && !session.exited && performance.now() < deadline) {
+  while (!hasNewOutput(session) && (!session.exited || session.outputPending) && performance.now() < deadline) {
     throwIfAborted(extra.signal);
     await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
   }
   throwIfAborted(extra.signal);
-  const slice = readNewOutput(session, 200, 32 * 1024);
+  const slice = readNewOutput(session, 200, 32 * 1024, outputPageBudget());
   advanceWaitWatermark(session);
   const status = describeSession(session);
   const output = slice.join('\n');

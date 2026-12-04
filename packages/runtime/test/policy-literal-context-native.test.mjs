@@ -13,7 +13,8 @@ const runner = [
   "  const started = (await startProcessTool({command, timeout_ms: 2000})).structuredContent;",
   "  assert.ok(started.pid > 0, 'expected a real process');",
   "  let result;",
-  "  for (let n = 0; n < 20; n++) {",
+  "  const deadline = Date.now() + 5000;",
+  "  while (Date.now() < deadline) {",
   "    result = (await readProcessOutputTool({pid: started.pid, offset: 0, length: 200})).structuredContent;",
   "    if (result.exited) break;",
   "    await new Promise(resolve => setTimeout(resolve, 50));",
@@ -28,6 +29,10 @@ const runner = [
 
 const posixCases = [
   ["grep -E 'version|format|release' fixture.txt", 'format'],
+  ["/usr/bin/grep -E 'version|format|release' fixture.txt", 'format'],
+  ["command grep -E 'version|format|release' fixture.txt", 'format'],
+  ["grep -E 'version|format|release' *.txt", 'format'],
+  ["grep -E 'version|format|release' fixture.txt |\n head -10", 'format'],
   ["printf '%s\\n' 'a;format;b'", 'a;format;b'],
   ["bash -c 'grep -n shutdown fixture.txt'", 'shutdown'],
   ["cat fixture.txt | head -10; grep -nE 'version|format|release' fixture.txt | head -10; ls . | grep -Ei 'format|release'; sed -n '2,3p' fixture.txt", 'format'],
@@ -76,7 +81,9 @@ for (const [shell, cases] of matrix) {
       assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
       assert.equal(existsSync(join(dir, 'unexpected-marker.txt')), false, 'syntax inspection must not execute the fixture');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      // Windows can retain a just-closed process handle briefly. Retry only
+      // fixture cleanup; do not retry assertions or hide persistent failures.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 }

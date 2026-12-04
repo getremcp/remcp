@@ -1,7 +1,7 @@
 // Pure, dependency-free cross-platform matching of curated application profiles.
 // "unconfirmed" is not proof of absence (portable, sandbox and alternate locations).
 import os from 'node:os';
-import path from 'node:path';
+import { posix as path } from 'node:path';
 import { access } from 'node:fs/promises';
 import { APP_PROFILES } from './app-launch-registry.mjs';
 

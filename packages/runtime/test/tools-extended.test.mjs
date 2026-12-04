@@ -180,7 +180,7 @@ test('archive extraction refuses to follow a pre-existing destination symlink', 
   mkdirSync(outside, { recursive: true });
   const destination = join(root, 'symlink-destination');
   mkdirSync(destination, { recursive: true });
-  symlinkSync(outside, join(destination, 'out'), 'dir');
+  symlinkSync(outside, join(destination, 'out'), process.platform === 'win32' ? 'junction' : 'dir');
   const extracted = await invokeTool('extract_archive', { archive, destination });
   assert.equal(isError(extracted), true);
   assert.match(body(extracted), /unsafe path|symlink|destination/i);

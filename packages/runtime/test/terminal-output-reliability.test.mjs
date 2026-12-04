@@ -4,7 +4,7 @@ import { freshWorkspace, body, isError } from './helpers.mjs';
 import { portableCommand } from './fixtures/portable-command.mjs';
 freshWorkspace('terminal-output-reliability');
 const {invokeTool}=await import('../src/invoke.mjs');
-const {createProcessSession,appendProcessOutput,markProcessExited}=await import('../src/sessions.mjs');
+const {createProcessSession,appendProcessOutput,markProcessExited,releaseProcessChild}=await import('../src/sessions.mjs');
 const {liveConfig,applyLiveConfig}=await import('../src/config.mjs');
 let pid=9000000;
 const session=()=>createProcessSession({pid:++pid,child:null,command:'test',shell:'test'});
@@ -148,4 +148,21 @@ test('terminal pages and partial buffering never split a Unicode code point',asy
   appendProcessOutput(long,'x'.repeat(65535)+'😀tail');
   assert.equal(long.lines[0],'x'.repeat(65535));assert.equal(long.partial,'😀tail');
  }finally{markProcessExited(long,0,null);}
+});
+
+test('exit status does not hide late stdout or split an unfinished line',async()=>{
+ const s=createProcessSession({pid:++pid,child:null,command:'test',shell:'test',outputPending:true});
+ appendProcessOutput(s,'one\nlate-');
+ markProcessExited(s,0,null);
+ try{
+  const first=(await invokeTool('read_process_output',{pid:s.pid,length:1})).structuredContent;
+  assert.equal(first.exited,true);assert.equal(first.hasMore,true);assert.equal(first.output,'one');
+  const second=(await invokeTool('read_process_output',{pid:s.pid})).structuredContent;
+  assert.equal(second.output,'late-');assert.equal(second.hasMore,true);
+  const pending=invokeTool('read_process_output',{pid:s.pid,timeout_ms:500});
+  appendProcessOutput(s,'tail\nlast\n');
+  releaseProcessChild(s);
+  const final=(await pending).structuredContent;
+  assert.equal(final.output,'tail\nlast');assert.equal(final.hasMore,false);
+ }finally{releaseProcessChild(s);}
 });

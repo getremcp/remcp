@@ -3,7 +3,7 @@
 // an owner-only, hashed directory under /tmp without following other users'
 // sockets. Both the server and client must compute the exact same path.
 import os from 'node:os';
-import path from 'node:path';
+import { posix as path } from 'node:path';
 import {createHash} from 'node:crypto';
 
 const hash=value=>createHash('sha256').update(String(value)).digest('hex').slice(0,16);

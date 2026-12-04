@@ -93,7 +93,7 @@ function waiter(session, timeoutMs, signal = null) {
   });
 }
 
-export function createProcessSession({ pid, child, command, shell }) {
+export function createProcessSession({ pid, child, command, shell, outputPending = false }) {
   const session = {
     pid,
     child,
@@ -117,6 +117,7 @@ export function createProcessSession({ pid, child, command, shell }) {
     exitCode: null,
     signal: null,
     exited: false,
+    outputPending,
     waiters: [],
     lastActivityAt: Date.now(),
   };
@@ -160,7 +161,9 @@ export function appendProcessOutput(session, chunk) {
 
 export function markProcessExited(session, code, signal) {
   if (session.exited) return;
-  if (session.partial) {
+  // The exit event can precede the final stdout/stderr chunks. Only close
+  // proves that the last partial line is complete.
+  if (!session.outputPending && session.partial) {
     pushLine(session, session.partial);
     session.partial = '';
   }
@@ -176,6 +179,7 @@ export function markProcessExited(session, code, signal) {
 export function releaseProcessChild(session) {
   // exit may precede stdio close, so retain the child until streams finish.
   session.child = null;
+  session.outputPending = false;
   if (session.partial) { pushLine(session, session.partial); session.partial = ''; }
   trimBuffer(session);
   notify(session);
@@ -199,10 +203,30 @@ export function totalLines(session) {
   return session.droppedLines + session.lines.length + (session.partial ? 1 : 0);
 }
 
-export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity) {
+// Count JSON-escaped UTF-8 bytes before committing the output cursor.
+function escapedBytes(value) {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8') - 2;
+}
+
+function outputPrefixLength(value, chars, bytes, allowOneCharacter) {
+  const end = unicodePrefixLength(value, chars, allowOneCharacter);
+  if (!Number.isFinite(bytes) || escapedBytes(value.slice(0, end)) <= bytes) return end;
+  let length = 0;
+  let used = 0;
+  for (const point of value.slice(0, end)) {
+    const cost = escapedBytes(point);
+    if (used + cost > bytes) break;
+    used += cost;
+    length += point.length;
+  }
+  return length;
+}
+
+export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity, maxBytes = Infinity) {
   const parts = [];
   const lineLimit = Math.max(1, maxLines);
   let remaining = Math.max(1, maxChars);
+  let remainingBytes = maxBytes;
   // If the buffer evicted a partially read line, its character offset does
   // not belong to the first remaining line; never skip that fresh output.
   if (session.cursor < session.droppedLines) {
@@ -223,7 +247,9 @@ export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity)
     const suffix = line.slice(skip);
     const room = remaining - (parts.length ? 1 : 0);
     if (room <= 0) break;
-    const end = unicodePrefixLength(suffix, room, parts.length === 0);
+    const byteRoom = remainingBytes - (parts.length ? 2 : 0);
+    if (byteRoom < 0) break;
+    const end = outputPrefixLength(suffix, room, byteRoom, parts.length === 0);
     if (end < suffix.length) {
       // Preserve the undispatched tail rather than consuming then truncating it.
       // If the next whole character does not fit, leave it for the next page.
@@ -235,6 +261,7 @@ export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity)
     }
     parts.push(suffix);
     remaining -= suffix.length + (parts.length > 1 ? 1 : 0);
+    remainingBytes -= escapedBytes(suffix) + (parts.length > 1 ? 2 : 0);
     from++;
     session.cursor = session.droppedLines + from;
     session.cursorColumn = 0;
@@ -254,7 +281,7 @@ export function readNewOutput(session, maxLines = Infinity, maxChars = Infinity)
     const room = remaining - (parts.length ? 1 : 0);
     if (room > 0) {
       const suffix = session.partial.slice(sent.length);
-      const end = unicodePrefixLength(suffix, room, parts.length === 0);
+      const end = outputPrefixLength(suffix, room, remainingBytes - (parts.length ? 2 : 0), parts.length === 0);
       const delta = suffix.slice(0, end);
       if (delta) {
         parts.push(delta);
@@ -273,24 +300,44 @@ export function hasNewOutput(session) {
 
 // A ranged read is a peek: it must not consume the new-output cursor, or reading a tail
 // makes the lines before it undeliverable.
-export function readOutputRange(session, offset, length) {
+export function readOutputRange(session, offset, length, maxChars = Infinity, maxBytes = Infinity) {
   const snapshot = session.lines.concat(session.partial ? [session.partial] : []);
   const total = session.droppedLines + snapshot.length;
   const requested = Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0;
-  let start;
-  let end;
-  if (requested < 0) {
-    start = Math.max(0, snapshot.length + requested);
-    end = snapshot.length;
-  } else {
-    start = Math.max(0, Math.min(requested - session.droppedLines, snapshot.length));
-    end = Math.min(snapshot.length, start + Math.max(1, Math.trunc(length || 200)));
+  const start = requested < 0
+    ? Math.max(0, snapshot.length + requested)
+    : Math.max(0, Math.min(requested - session.droppedLines, snapshot.length));
+  const limit = Math.min(snapshot.length, start + Math.max(1, Math.trunc(length || 200)));
+  const slice = [];
+  let chars = maxChars, bytes = maxBytes, partialLine = false;
+  for (let index = start; index < limit; index++) {
+    const line = snapshot[index];
+    const separator = slice.length ? 1 : 0;
+    const room = chars - separator, byteRoom = bytes - 2 * separator;
+    if (room <= 0 || byteRoom < 0) break;
+    const count = outputPrefixLength(line, room, byteRoom, !slice.length);
+    if (count < line.length) {
+      // Prefer complete lines. An oversized first line is an explicit preview;
+      // the independent sequential cursor still exposes every character.
+      if (!slice.length && count > 0) {
+        slice.push(line.slice(0, count));
+        partialLine = true;
+      }
+      break;
+    }
+    slice.push(line);
+    chars -= separator + line.length;
+    bytes -= 2 * separator + escapedBytes(line);
   }
-  return { slice: snapshot.slice(start, end), start: session.droppedLines + start + 1, end: session.droppedLines + end, total };
+  return {
+    slice, start: session.droppedLines + start + 1,
+    end: session.droppedLines + start + slice.length, total,
+    limited: partialLine || slice.length < limit - start, partialLine,
+  };
 }
 
 export async function waitForProcessActivity(session, timeoutMs, signal = null) {
-  if (session.exited || signal?.aborted) return;
+  if ((session.exited && !session.outputPending) || signal?.aborted) return;
   await waiter(session, timeoutMs, signal);
 }
 

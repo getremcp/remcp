@@ -10,8 +10,8 @@ const patterns=[
  ['authentication',/authentication failure|failed password|permission denied|access denied/i],
  ['network',/connection (?:timed out|refused|reset)|network is unreachable|temporary failure in name resolution|dns lookup failed/i],
 ];
-export function maintenanceLogsAvailable({enabled=process.env.REMCP_RUNTIME_MAINTENANCE_LOGS==='1',platform=process.platform}={}){
- return enabled===true&&platform==='linux'&&existsSync(JOURNAL);
+export function maintenanceLogsAvailable({enabled=process.env.REMCP_RUNTIME_MAINTENANCE_LOGS==='1',platform=process.platform,exists=existsSync}={}){
+ return enabled===true&&platform==='linux'&&exists(JOURNAL);
 }
 export function parseMaintenanceJournal(stdout){
  if(typeof stdout!=='string'||Buffer.byteLength(stdout)>1024*1024)throw Error('invalid_journal_sample');
@@ -39,8 +39,8 @@ export function parseMaintenanceJournal(stdout){
    sampledEvents:rows.length,errorEvents,warningEvents,truncated:rows.length===LIMIT,mutated:false,
    categories:[...categories.values()].sort((a,b)=>b.count-a.count||a.category.localeCompare(b.category))};
 }
-export async function readMaintenanceLogs({enabled=process.env.REMCP_RUNTIME_MAINTENANCE_LOGS==='1',platform=process.platform,signal,run=exec}={}){
- if(!maintenanceLogsAvailable({enabled,platform}))throw Error('journal_unavailable');
+export async function readMaintenanceLogs({enabled=process.env.REMCP_RUNTIME_MAINTENANCE_LOGS==='1',platform=process.platform,signal,run=exec,exists=existsSync}={}){
+ if(!maintenanceLogsAvailable({enabled,platform,exists}))throw Error('journal_unavailable');
  signal?.throwIfAborted();
  const result=await run(JOURNAL,['--no-pager','--since=-24h','--priority=warning','--lines=200','--output=json','--output-fields=MESSAGE,PRIORITY'],{
    shell:false,timeout:10000,maxBuffer:1024*1024,env:{PATH:'/usr/bin:/bin',LC_ALL:'C',LANG:'C'},signal,encoding:'utf8'});

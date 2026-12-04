@@ -50,27 +50,38 @@ export function createWindowsDesktopSessionCache({
   probe = windowsDesktopSessionStatus,
   ttlMs = 2500,
   nowFn = Date.now,
+  refreshGraceMs = 0,
 } = {}) {
   let cached = null;
   let expiresAt = 0;
   let inFlight = null;
   return async () => {
-    if (cached && nowFn() < expiresAt) return cached;
-    if (inFlight) return inFlight;
-    inFlight = Promise.resolve().then(probe).catch(() => ({
-      status:'unknown', available:null, reason:'session_probe_failed',
-    })).then(result => {
-      cached = result && typeof result.available === 'boolean'
-        ? result
-        : { status:'unknown', available:null, reason:'session_probe_failed' };
-      expiresAt = nowFn() + Math.max(0, ttlMs);
-      return cached;
-    }).finally(() => { inFlight = null; });
+    const now = nowFn();
+    if (cached && now < expiresAt) return cached;
+    if (!inFlight) {
+      inFlight = Promise.resolve().then(probe).catch(() => ({
+        status:'unknown', available:null, reason:'session_probe_failed',
+      })).then(result => {
+        cached = result && typeof result.available === 'boolean'
+          ? result
+          : { status:'unknown', available:null, reason:'session_probe_failed' };
+        expiresAt = nowFn() + Math.max(0, ttlMs);
+        return cached;
+      }).finally(() => { inFlight = null; });
+    }
+    // Discovery only: refresh independently of CDP, which does not depend on
+    // an interactive Windows session. Native actions still require a fresh
+    // positive OS probe. Never extend the bounded discovery grace on retries.
+    if (cached && refreshGraceMs > 0) {
+      return now < expiresAt + refreshGraceMs ? cached
+        : { status:'unknown', available:null, reason:'session_probe_pending' };
+    }
     return inFlight;
   };
 }
 
-export const cachedWindowsDesktopSessionStatus = createWindowsDesktopSessionCache();
+// The grace covers one bounded native probe; no action authorization uses it.
+export const cachedWindowsDesktopSessionStatus = createWindowsDesktopSessionCache({refreshGraceMs:12000});
 
 export async function assertWindowsInteractiveDesktop({
   platform = process.platform,

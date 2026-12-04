@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fileSymlinkSkip } from './fixtures/symlink-capability.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -184,7 +185,7 @@ test('portal screenshot preserves cancellation and rejects non-file responses', 
   assert.equal(remote.disconnected(), true);
 });
 
-test('portal screenshot refuses symlink sources and symlink destinations', async () => {
+test('portal screenshot refuses symlink sources and symlink destinations', {skip:fileSymlinkSkip()}, async () => {
   const root = mkdtempSync(join(tmpdir(), 'remcp-portal-links-'));
   const realSource = join(root, 'source.png');
   const sourceLink = join(root, 'source-link.png');

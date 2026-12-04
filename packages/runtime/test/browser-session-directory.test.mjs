@@ -27,7 +27,7 @@ test('macOS scans a validated directory by its real path, not non-scannable /dev
   }
 });
 
-test('macOS detects directory replacement after a safe descriptor was opened', () => {
+test('macOS detects directory replacement after a safe descriptor was opened', {skip:process.platform==='win32'?'native POSIX directory descriptor fixture':false}, () => {
   const root = mkdtempSync(join(tmpdir(), 'remcp-macos-identity-'));
   const dir = join(root, 'Sessions');
   const replacement = join(root, 'replacement');

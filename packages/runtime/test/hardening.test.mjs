@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { fileSymlinkSkip } from './fixtures/symlink-capability.mjs';
+const fileLinkUnavailable = fileSymlinkSkip();
 import assert from 'node:assert/strict';
 import process from 'node:process';
 import { linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -12,8 +14,8 @@ mkdirSync(allowed, { recursive: true });
 mkdirSync(outside, { recursive: true });
 writeFileSync(join(outside, 'secret.txt'), 'top-secret\n');
 writeFileSync(join(allowed, 'public.txt'), 'public\n');
-symlinkSync(outside, join(allowed, 'escape-dir'));
-symlinkSync(join(outside, 'secret.txt'), join(allowed, 'escape-file.txt'));
+symlinkSync(outside, join(allowed, 'escape-dir'), process.platform === 'win32' ? 'junction' : 'dir');
+if (!fileLinkUnavailable) symlinkSync(join(outside, 'secret.txt'), join(allowed, 'escape-file.txt'), 'file');
 
 process.env.REMCP_RUNTIME_ALLOWED_ROOTS = allowed;
 process.env.REMCP_RUNTIME_MAX_WRITE_BYTES = '32';
@@ -26,7 +28,7 @@ test('a symlinked directory cannot be used to escape the allowed roots', async (
   assert.match(body(result), /resolves outside the directories this device allows|symbolic link/);
 });
 
-test('a symlinked file cannot be used to escape the allowed roots', async () => {
+test('a symlinked file cannot be used to escape the allowed roots', {skip:fileLinkUnavailable}, async () => {
   const result = await invokeTool('read_file', { path: join(allowed, 'escape-file.txt') });
   assert.equal(isError(result), true);
   assert.match(body(result), /resolves outside the directories this device allows|symbolic link/);
@@ -60,7 +62,7 @@ test('kill_process refuses the runtime, the hosting agent, and pid 1', async () 
   }
 });
 
-test('tool output never leaks the full local path of a blocked escape', async () => {
+test('tool output never leaks the full local path of a blocked escape', {skip:fileLinkUnavailable}, async () => {
   const result = await invokeTool('read_file', { path: join(allowed, 'escape-file.txt') });
   assert.doesNotMatch(body(result), /top-secret/);
   assert.equal(readFileSync(join(outside, 'secret.txt'), 'utf8'), 'top-secret\n');

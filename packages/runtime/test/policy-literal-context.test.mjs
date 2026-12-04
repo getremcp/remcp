@@ -86,3 +86,24 @@ test('unverified interpreter code retains its refusal and reports evidence accur
   assert.ok(result.findings.some(f => f.id === 'nested-catastrophic-command' &&
     f.description.includes('static analysis cannot establish safety')));
 });
+
+test('bounded POSIX grep variants preserve read-only context and explicit policy', () => {
+  for (const command of [
+    "/usr/bin/grep -E 'version|format|release' fixture.txt",
+    "command grep -E 'version|format|release' fixture.txt",
+    "grep -E 'version|format|release' *.txt",
+    "grep -E 'version|format|release' fixture.txt |\n head -10",
+  ]) {
+    assert.equal(checkCommand(command, {shell:'/bin/bash'}).blocked, undefined, command);
+  }
+  assert.equal(checkCommand("command grep -E 'private-fixture-marker|format|release' *.txt", {shell:'/bin/bash'}).blocked, true);
+  for (const command of [
+    "/tmp/grep -E 'version|format|release' fixture.txt",
+    "command -v grep -E 'version|format|release' fixture.txt",
+    "grep -E 'version|format|release' *.txt > result",
+    "grep -E 'version|format|release' *(unknown)",
+    "grep -E 'version|format|release' fixture.txt |\n unknown-command",
+    "grep -E 'version|format|release' fixture.txt |\n",
+    "cat *.txt",
+  ]) assert.equal(literalReadOnlyPolicyView(command, '/bin/bash'), null, command);
+});

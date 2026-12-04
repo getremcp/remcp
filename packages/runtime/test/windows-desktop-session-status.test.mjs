@@ -449,3 +449,32 @@ test('native Windows Session 0 guard rejects pointer and standalone screenshot',
   await assert.rejects(() => takeScreenshotTool({}), /windows_session_0/);
   await assert.rejects(() => recordScreen({duration_seconds:1}), /windows_session_0/);
 });
+
+test('slow session refresh cannot stall independent capability discovery and grace is bounded', async () => {
+  let now=0, calls=0, finish;
+  const cached=createWindowsDesktopSessionCache({
+    ttlMs:2500,refreshGraceMs:12000,nowFn:()=>now,
+    probe:async()=>{
+      calls++;
+      if(calls===1)return {status:'available',available:true};
+      return new Promise(resolve=>{finish=resolve;});
+    }
+  });
+  assert.equal((await cached()).available,true);
+  now=2500;
+  assert.equal((await cached()).available,true,'discovery uses prior metadata while refreshing');
+  assert.equal(calls,2);
+  now=14499;
+  assert.equal((await cached()).available,true);
+  assert.equal(calls,2,'refresh remains single flight');
+  now=14500;
+  assert.equal((await cached()).available,null,'expired grace must hide native tools');
+  // A stale discovery result is never passed to the native authorization path.
+  await assert.rejects(assertWindowsInteractiveDesktop({
+    platform:'win32',probe:async()=>({status:'unknown',available:null})
+  }),/desktop unavailable/);
+  finish({status:'unavailable',available:false,reason:'windows_session_0'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await cached()).available,false);
+  assert.equal(calls,2);
+});

@@ -1,10 +1,11 @@
 {
-  "version": "0.2.281",
-  "title": "Remote desktop session stability and encrypted recovery.",
+  "version": "0.2.282",
+  "title": "Terminal output reliability, native discovery and file path fidelity.",
   "changes": [
-    "Keep an authorized desktop session alive when the native runtime explicitly confirms that expired pointer movement or scrolling was discarded before dispatch.",
-    "Preserve strict acknowledgement, sequence, consent and Stop checks for all uncertain or discrete input.",
-    "Bound repeated automatic encrypted-verification conflicts and reuse a fresh descriptor without extending its lifetime.",
-    "Prioritize responsive 720p30 in automatic interactive control, retain explicit Sharp quality and expose measured decoder and dropped-frame diagnostics."
+    "Preserve paginated terminal output through JSON escaping and process stream closure; honor explicit negative-offset page lengths.",
+    "Refine supported literal read-only shell forms and distinguish fixed native data consumers from arbitrary interactive processes.",
+    "Refresh cached Windows desktop discovery independently of browser capability polling while retaining fresh native action checks.",
+    "Preserve POSIX filenames and platform-specific path semantics in both cabinets and binary transfers; retain query parameters on legacy install redirects.",
+    "Extend native cross-platform QA, including Windows junctions and explicit unavailable fixture reporting."
   ]
 }

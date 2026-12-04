@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fileSymlinkSkip } from './fixtures/symlink-capability.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -182,18 +183,23 @@ test('get_runtime_stats counts local tool usage', async () => {
 });
 
 
-test('get_file_info reports files and directories but rejects symlink leaves', async () => {
-  const { symlinkSync } = await import('node:fs');
+test('get_file_info reports files and directories', async () => {
   const regular = join(root, 'metadata-regular.txt');
   const directory = join(root, 'metadata-directory');
-  const symlink = join(root, 'metadata-link');
   writeFileSync(regular, 'file\n');
   mkdirSync(directory, { recursive: true });
-  symlinkSync(regular, symlink);
   const fileInfo = JSON.parse(body(await invokeTool('get_file_info', { path: regular })));
   const dirInfo = JSON.parse(body(await invokeTool('get_file_info', { path: directory })));
   assert.equal(fileInfo.type, 'file');
   assert.equal(dirInfo.type, 'directory');
+});
+
+test('get_file_info rejects a native file symlink', {skip:fileSymlinkSkip()}, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const regular = join(root, 'metadata-regular-link-target.txt');
+  const symlink = join(root, 'metadata-link');
+  writeFileSync(regular, 'fixture');
+  symlinkSync(regular, symlink, 'file');
   assert.equal(isError(await invokeTool('get_file_info', { path: symlink })), true);
 });
 

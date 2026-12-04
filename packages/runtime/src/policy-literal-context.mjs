@@ -35,10 +35,12 @@ function literalCommands(source, dialect) {
   let quoted = false;
   let active = false;
   let count = 0;
+  let afterPipe = false;
   function flushWord() {
     if (!active) return true;
     if (++count > MAX_WORDS) return false;
     words.push({ text: word, quoted });
+    afterPipe = false;
     word = '';
     quoted = false;
     active = false;
@@ -82,15 +84,20 @@ function literalCommands(source, dialect) {
     if (ch === '\n' || ch === ';' || ch === '|' || ch === '&') {
       // CMD reparses pipeline text and PowerShell has version-specific
       // chaining operators. Do not infer safety for those forms here.
+      if (dialect === 'posix' && ch === '\n' && afterPipe && !active && !words.length) continue;
       if (dialect !== 'posix' || !flushCommand()) return null;
       if (ch === '&') {
         if (source[++i] !== '&') return null;
       } else if (ch === '|' && source[i + 1] === '|') {
         i++;
+      } else if (ch === '|') {
+        afterPipe = true;
       }
       continue;
     }
-    const staticWordChar = /^[A-Za-z0-9_./:=,+-]$/.test(ch) ||
+    // A bare '*' is recognised only provisionally; the command-specific
+    // check below permits a simple extension glob on grep operands only.
+    const staticWordChar = /^[A-Za-z0-9_./:=,+-]$/.test(ch) || (dialect === 'posix' && ch === '*') ||
       (dialect !== 'posix' && ch === '\\');
     if (quoted || !staticWordChar) return null;
     active = true;
@@ -105,10 +112,18 @@ function verifiedView(source, dialect, depth) {
   const groups = literalCommands(source, dialect);
   if (!groups) return null;
   const view = [];
-  for (const tokens of groups) {
+  for (const group of groups) {
+    // Recognise only the literal POSIX command wrapper around grep. Do not
+    // accept arbitrary paths, command flags, or executable expressions.
+    const tokens = dialect === 'posix' && !group[0].quoted && group[0].text === 'command' &&
+      group.length > 1 && !group[1].quoted && ['grep','/usr/bin/grep','/bin/grep'].includes(group[1].text)
+      ? group.slice(1) : group;
     const command = tokens[0];
     if (command.quoted) return null;
-    const name = dialect === 'posix' ? command.text : command.text.toLowerCase();
+    const name = dialect === 'posix' ? (['/usr/bin/grep','/bin/grep'].includes(command.text) ? 'grep' : command.text) : command.text.toLowerCase();
+    const globs = tokens.map((token, index) => ({...token,index})).filter(token => !token.quoted && token.text.includes('*'));
+    if (globs.length && !(dialect === 'posix' && name === 'grep' &&
+      globs.every(token => token.index >= 2 && /^(?:\.\/)?\*\.[A-Za-z0-9_-]+$/.test(token.text)))) return null;
     if (READ_ONLY[dialect].has(name)) {
       // All remaining words are static data; the recognised operations do not
       // interpret those arguments as shell programs or accept output redirects.
