@@ -49,6 +49,40 @@ Authorize the local client with `remcp e2ee client-login --device <UUID>`, then 
 
 The local bridge negotiates `x-remcp-encrypted-client: remcp-hpke-auth-p256-v1` with the resource server. That authenticated capability selects an opaque transport-only catalog. The local bridge decrypts the device catalog and returns actual device tools and structured results to the AI application. The header grants no additional authorization and is unavailable to the review scope. A generic hosted MCP connection does not gain endpoint encryption merely by connecting to an HTTPS subdomain.
 
+## Experimental Linux file-read grant
+
+The development candidate adds a separate owner-local `files-read` grant for listing,
+reading, metadata, SHA-256 and binary reads. It does not expand existing read or control
+grants. An independently verified client key, explicit file-tool allowlist and one
+canonical absolute non-root Linux directory are required. The running local runtime
+must report exactly that single configured `allowedRoots` entry, no configuration
+error and unrestricted mode disabled. Local approval binds the actual canonical
+existing directory identity (device/inode/birth time). Symlink roots and replaced
+directories fail closed, including cached response pulls. The runtime must attest
+the actual opened root descriptor; reapproval alone cannot authorize an old
+anchor. Each local approval has a distinct revision, and the encrypted client
+proof binds that revision to the runtime generation. A missing or changed
+policy denies access.
+A runtime replacement or changed grant denies retrieval of remaining cached response
+chunks. The existing runtime performs descriptor-bound file access; the grant does not
+replace OS permissions or provide a new OS sandbox.
+
+This is a development-only pilot contract, not evidence of production availability.
+The Review51 Files pilot uses a separate nonexportable browser key for files-read,
+isolated from the normal desktop key. Select encrypted files explicitly before
+any file request. Compare the device fingerprint independently; the local owner
+must approve the displayed browser key and exact root using the existing local
+trust CLI with mode files-read, --root and --tools. The browser verifies the
+authenticated scope and runtime generation on every request and rejects a
+replacement runtime, different boot epoch or account. Do not change an existing device's roots or trust policy merely to
+enable this feature. Use an isolated owner-configured runtime. No automatic
+enrollment, root discovery, writes, terminal access, multi-root, Windows or
+macOS file-read scope is supplied. The preview is limited to 128 KiB UTF-8;
+verified downloads are bounded to 8 MiB to leave room for the agent response
+cache. Larger streaming transfers require a separate resource-lifecycle contract.
+A failed operation never falls back to TLS. The legacy cabinet remains TLS-only
+for files.
+
 ## Browser enrollment and desktop
 
 Open the device's encryption settings in the authenticated workspace. The browser creates a nonexportable ECDH key in IndexedDB, isolated by account and device. Select the required permission and click **Connect securely**. Compare the short authorization code with the native dialog on the paired computer, then explicitly allow it there. The browser pins the device key only after authenticating an encrypted device response, not on an untrusted relay acknowledgment. The same trusted browser reconnects automatically; changing the device key requires a fresh local approval. After a failed verification, the workspace preserves the saved pin, offers an encrypted-only retry and retries automatically when the browser returns online. A network recovery or matching workspace device-refresh event arriving during a pending verification is coalesced into one fresh pinned verification after that attempt finishes, only if still needed for the same account and device. This never submits another enrollment request or expands an existing grant. A new approval remains a separate, explicit recovery action. Cancelling an in-progress request sends a separate owner-authenticated cancellation to the agent: it closes the pending local prompt, invalidates that request nonce, and aborts any unfinished browser pin transaction. On the device, cancellation also aborts a locally approved request **while it is still waiting for the OS-vault lock or key validation**; the grant write rechecks the cancellation/expiry immediately before committing. Once the OS-vault write has begun it cannot be rolled back safely, and cancellation returns `cancelled:false` all the way through the hosted HTTP/MCP relay instead of being disguised as a transport error. This remains true if the OS-vault API loses its write acknowledgement: the device cannot assume the peer was not saved. The response never grants remote revocation authority. If the device already saved a grant before cancellation, the agent also returns `cancelled:false` during the enrollment validity window; **Cancel does not revoke that grant**. Use the device-local E2EE peer revocation action. Browser private keys remain local. Revoking local browser storage removes that browser identity; revoke its grant on the device too.

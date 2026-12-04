@@ -1,4 +1,7 @@
 import process from 'node:process';
+import {createHash} from 'node:crypto';
+import {lstat,realpath} from 'node:fs/promises';
+import {secureAllowedRoot} from './files-secure-paths.mjs';
 import { describeConfig, liveConfig, runtimeConfig } from '../config.mjs';
 import { dangerousPatternIds } from '../policy.mjs';
 import { listProcessSessions, listSearchSessions } from '../sessions.mjs';
@@ -10,6 +13,24 @@ import { text } from '../util.mjs';
 // Read-only introspection. Mutating configuration is a separate, deliberately narrow tool:
 // set_config_value can change only telemetry and context/output preferences; access roots,
 // command security, the shell, write limit, name, and unrestricted mode remain local-only.
+// Attest the root descriptor used by confined Linux file operations, not
+// merely the configured spelling. A stale anchor must never bless a new grant.
+async function fileReadRootIdentity(){
+  const [root]=runtimeConfig.allowedRoots;
+  if(process.platform!=='linux'||runtimeConfig.unrestricted||runtimeConfig.allowedRoots.length!==1||
+    !root||root==='/'||['/proc','/sys','/dev'].some(base=>root===base||root.startsWith(base+'/')))return null;
+  try{
+    if(await realpath(root)!==root)return null;
+    const directory=await secureAllowedRoot(root);
+    const anchored=await directory.handle.stat({bigint:true});
+    const live=await lstat(root,{bigint:true});
+    const digest=info=>createHash('sha256').update(JSON.stringify([
+      'remcp-file-root-v1',root,String(info.dev),String(info.ino),String(info.birthtimeNs),
+    ])).digest('hex');
+    return anchored.isDirectory()&&live.isDirectory()&&!live.isSymbolicLink()&&
+      digest(anchored)===digest(live)&&await realpath(directory.anchor)===root?digest(anchored):null;
+  }catch{return null;}
+}
 export async function getRuntimeInfoTool() {
   const telemetry = telemetryStatus();
   return text(JSON.stringify({
@@ -23,6 +44,7 @@ export async function getRuntimeInfoTool() {
         ? { unrestrictedNote: 'Unrestricted mode is on for this computer: any path and any command is allowed, and commands still run as the user the agent runs as, so sudo needs your own sudoers rules. Turn it off with `remcp godmode off` (or REMCP_RUNTIME_UNRESTRICTED=0) and restart the agent.' }
         : {}),
       allowedRoots: [...runtimeConfig.allowedRoots],
+      fileReadRootIdentity: await fileReadRootIdentity(),
       blockedCommands: [...runtimeConfig.blockedCommands],
       dangerousCommands: runtimeConfig.dangerousCommands,
       builtinGuardrailIds: dangerousPatternIds,

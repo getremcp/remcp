@@ -1,8 +1,9 @@
 // Device-side endpoint for opaque, authenticated tool traffic. No relay decryption key.
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import { E2EE_PROTOCOL, E2EE_MESSAGE_LIMIT, E2EE_CHUNK_BYTES, E2EE_PACKET_LIMIT, openE2eePacket, sealE2eeMessage,
   createE2eeReplayGuard } from './agent-e2ee-crypto.mjs';
 import {checkEnrollmentIntent,validEnrollmentCode,ENROLL_TTL_MS} from './e2ee-enrollment-code.mjs';
+import {FILE_READ_MODE,validFileReadGrant,fileReadToolAllowed,assertFileReadRuntime,assertFileReadArguments,assertFileReadRoot} from './e2ee-file-read-policy.mjs';
 
 const encode=new TextEncoder(), decode=new TextDecoder('utf-8',{fatal:true});
 const deny=()=>{throw new Error('e2ee_request_rejected');};
@@ -18,7 +19,7 @@ const LIFECYCLE_HEADROOM=1024*1024, LIFECYCLE_RESERVE=E2EE_PACKET_LIMIT+2;
 const STOP_HEADROOM=512*1024, STOP_CALL_RESERVE=32, LIFECYCLE_CALL_RESERVE=64;
 const isLifecycle=request=>request?.method==='tools/call'&&LIFECYCLE_TOOLS.has(request.params?.name);
 const policyOf=peer=>JSON.stringify([peer.fingerprint,peer.publicKey,peer.mode,
-  peer.tools===undefined?null:[...new Set(peer.tools)].sort()]);
+  peer.tools===undefined?null:[...new Set(peer.tools)].sort(),peer.fileRoot??null,peer.fileRootIdentity??null,peer.fileGrantId??null]);
 // readOnlyHint comes from the mutable runtime catalog, not an authority.
 // A read grant allows only specifically reviewed basic-status capabilities.
 // Never infer new read powers from a forged annotation or overbroad OS grant.
@@ -28,6 +29,12 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   const epoch=randomUUID(), replay=createE2eeReplayGuard();
   const uploads=new Map(), results=new Map(), executed=new Map(), active=new Map();
   const lifetime=new AbortController();
+  const fileRuntimeIds=new WeakMap();
+  const fileRuntimeId=(mcp,peer)=>{
+    if(!mcp||(typeof mcp!=='object'&&typeof mcp!=='function'))deny();
+    if(!fileRuntimeIds.has(mcp))fileRuntimeIds.set(mcp,randomUUID());
+    return createHash('sha256').update(JSON.stringify([fileRuntimeIds.get(mcp),policyOf(peer)])).digest('hex');
+  };
   // Pending offers are not authority. Only an explicit owner-local socket
   // confirmation may persist the limited read grant to the OS vault.
   const pendingEnrollments=new Map(),seenEnrollments=new Map(),approvals=new Map(),
@@ -49,21 +56,26 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   async function peerFor(p) {
     if(closed)deny();
     const peer=await getPeer(p?.from);
-    if(closed||!peer||peer.fingerprint!==p.from||!['read','control'].includes(peer.mode)||
+    if(closed||!peer||peer.fingerprint!==p.from||!['read','control',FILE_READ_MODE].includes(peer.mode)||
         typeof peer.publicKey!=='string'||
         (peer.tools!==undefined&&(!Array.isArray(peer.tools)||peer.tools.length>64||
-          peer.tools.some(name=>typeof name!=='string'||!/^[_a-z0-9]{1,80}$/.test(name)))))deny();
+          peer.tools.some(name=>typeof name!=='string'||!/^[_a-z0-9]{1,80}$/.test(name))))||
+        (peer.mode===FILE_READ_MODE&&!validFileReadGrant(peer)))deny();
+    if(peer.mode===FILE_READ_MODE){
+      try{await assertFileReadRoot(peer);}catch{deny();}
+      if(closed)deny();
+    }
     return {...peer,...(peer.tools===undefined?{}:{tools:[...peer.tools]})};
   }
   // A tool's readOnlyHint is advisory metadata, not a permission grant. A
   // read-only peer needs a separately approved, local per-tool allowlist too.
   const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
-    peer.mode==='control'
+    peer.mode===FILE_READ_MODE?fileReadToolAllowed(tool,peer):peer.mode==='control'
       ?(!peer.tools||peer.tools.includes(tool.name))
       :(Array.isArray(peer.tools)&&peer.tools.includes(tool.name)&&
         READ_SAFE_E2EE_TOOLS.has(tool.name)&&
         tool.annotations?.readOnlyHint===true)));
-  async function dispatch(request,peer,signal,assertPeer,started) {
+  async function dispatch(request,peer,signal,assertPeer,started,fileRuntime) {
     const {mcp,runtimeDown,callTimeoutMs=110000}=getRuntimeState();
     if(!mcp||runtimeDown)throw new Error('runtime_unavailable');
     if(signal?.aborted)throw new Error('cancelled');
@@ -76,6 +88,21 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     };
     const deadlineSignal=AbortSignal.any([signal,AbortSignal.timeout(remaining())]);
     const options=()=>({timeout:remaining(),signal:deadlineSignal});
+    if(request.params?.requiredFileReadRoot!==undefined&&
+      (peer.mode!==FILE_READ_MODE||request.params.requiredFileReadRoot!==peer.fileRoot))
+      throw new Error('encrypted_file_scope_unavailable');
+    if(request.params?.requiredFileRuntime!==undefined&&request.params?.requiredFileReadRoot===undefined)deny();
+    if(peer.mode===FILE_READ_MODE){
+      if(fileRuntime!==mcp)deny();
+      if(request.params?.requiredFileReadRoot!==undefined){
+        const required=request.params.requiredFileRuntime;
+        if((required===undefined&&request.method!=='tools/list')||
+          (required!==undefined&&required!==fileRuntimeId(mcp,peer)))throw new Error('e2ee_file_runtime_changed');
+      }
+      await assertFileReadRuntime(mcp,peer,options());
+      await assertPeer();
+      if(getRuntimeState().mcp!==mcp||getRuntimeState().runtimeDown)deny();
+    }
     const catalog=await mcp.listTools(undefined,options());
     await assertPeer();
     deadlineSignal.throwIfAborted();
@@ -85,6 +112,10 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     if(request.method!=='tools/call'||typeof request.params?.name!=='string'||
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
     const params={name:request.params.name,arguments:request.params.arguments};
+    if(peer.mode===FILE_READ_MODE){
+      assertFileReadArguments(params,peer);
+      if(getRuntimeState().mcp!==mcp||getRuntimeState().runtimeDown)deny();
+    }
     const budget=options();
     const result=await (invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget,peer.fingerprint):mcp.callTool(params,budget));
     deadlineSignal.throwIfAborted();
@@ -135,6 +166,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
         const saved=results.get(id), selected=saved?.packets[pull.params.index];
         if(!selected||pull.params.index<0)deny();
         if(saved.policy!==policy||results.get(id)!==saved||saved.expires<=now())deny();
+        if(peer.mode===FILE_READ_MODE){const state=getRuntimeState();if(!saved.fileRuntime||state.runtimeDown||state.mcp!==saved.fileRuntime)deny();}
         return {packet:selected};
       }
     }
@@ -167,12 +199,14 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     executed.set(id,now()+TTL+15000);
     try {
       let result;
+      const fileRuntime=peer.mode===FILE_READ_MODE?getRuntimeState().mcp:null;
       try {
         const body=new Uint8Array(upload.bytes);let offset=0;
         for(const part of upload.parts){body.set(part,offset);offset+=part.length;}
         const request=JSON.parse(decode.decode(body));
         if(!request||Object.keys(request).some(name=>!['method','params'].includes(name)))deny();
-        result={result:await dispatch(request,peer,signal,assertPeer,started)};
+        result={result:await dispatch(request,peer,signal,assertPeer,started,fileRuntime),
+          ...(request.params?.requiredFileReadRoot!==undefined?{fileReadRoot:peer.fileRoot,fileRuntimeId:fileRuntimeId(fileRuntime,peer)}:{})};
       } catch(error) {
         result={error:{message:signal?.aborted?'cancelled':String(error?.message||'tool_failed').slice(0,512)}};
       }
@@ -188,9 +222,10 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
         pinnedRecipient:peer.fingerprint,device:deviceId,session:packet.session,call:packet.call,
         direction:'response',epoch,plaintext,now:now()});
       await assertPeer({allowCancelled});
+      if(peer.mode===FILE_READ_MODE){const state=getRuntimeState();if(!fileRuntime||state.runtimeDown||state.mcp!==fileRuntime)deny();}
       const bytes=encode.encode(JSON.stringify(packets)).length;
       if(bytes>responseReserve)deny();
-      results.set(id,{packets,bytes,policy,expires:now()+TTL});buffered+=bytes;
+      results.set(id,{packets,bytes,policy,fileRuntime,expires:now()+TTL});buffered+=bytes;
       return {packet:packets[0]};
     } finally {
       if(active.delete(id)){buffered-=reservation;if(!closed)executed.set(id,now()+TTL+15000);}

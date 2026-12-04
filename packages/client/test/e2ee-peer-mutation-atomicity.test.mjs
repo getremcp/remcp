@@ -195,3 +195,36 @@ test('legacy read grants show owner reapproval required without vault writes',as
     assert.deepEqual(vault.get(),record,'legacy grant remains unchanged');
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('file-read approval stores an explicit root without widening or replacing other peers',
+  {skip:process.platform!=='linux'},async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'remcp-file-peer-qa-'));
+  try{
+    const existing=await createE2eeIdentity(),file=await createE2eeIdentity();
+    const previous={fingerprint:existing.fingerprint,publicKey:existing.publicKey,mode:'read',tools:['get_system_info'],label:'previous'};
+    const vault=fakeVault({version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
+      identity:{publicKey:'test-device-only'},peers:[previous]});
+    const options={directory,vault},base={...flags(file),mode:'files-read',tools:'list_directory,read_binary'};
+    const {mkdir,realpath,symlink}=await import('node:fs/promises');
+    const root=path.join(await realpath(directory),'approved');await mkdir(root);
+    const alias=path.join(await realpath(directory),'alias');await symlink(root,alias);
+    for(const root of [undefined,'/','relative','/proc/self']){
+      await assert.rejects(manageE2eePeer(config,'trust',{...base,root},options),/explicit non-root Linux/);
+    }
+    await assert.rejects(manageE2eePeer(config,'trust',{...base,root,tools:'start_process'},options),/file-read tool allowlist/);
+    await assert.rejects(manageE2eePeer(config,'trust',{...base,root:alias},options),/scope_unavailable/);
+    assert.equal(vault.stats().writes,0);
+    await manageE2eePeer(config,'trust',{...base,root},options);
+    const peers=vault.get().peers;
+    assert.deepEqual(peers[0],previous);
+    assert.equal(peers[1].fileRoot,root);
+    assert.match(peers[1].fileRootIdentity,/^[a-f0-9]{64}$/);
+    assert.match(peers[1].fileGrantId,/^[a-f0-9-]{36}$/);
+    await manageE2eePeer(config,'trust',{...base,root},options);
+    assert.notEqual(vault.get().peers[1].fileGrantId,peers[1].fileGrantId);
+    assert.equal(peers[1].mode,'files-read');
+    assert.deepEqual(peers[1].tools,['list_directory','read_binary']);
+    await manageE2eePeer(config,'revoke',{fingerprint:file.fingerprint},options);
+    assert.deepEqual(vault.get().peers,[previous]);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});

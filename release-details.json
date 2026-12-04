@@ -1,11 +1,9 @@
 {
-  "version": "0.2.282",
-  "title": "Terminal output reliability, native discovery and file path fidelity.",
+  "version": "0.2.283",
+  "title": "Experimental owner-scoped encrypted Linux file access.",
   "changes": [
-    "Preserve paginated terminal output through JSON escaping and process stream closure; honor explicit negative-offset page lengths.",
-    "Refine supported literal read-only shell forms and distinguish fixed native data consumers from arbitrary interactive processes.",
-    "Refresh cached Windows desktop discovery independently of browser capability polling while retaining fresh native action checks.",
-    "Preserve POSIX filenames and platform-specific path semantics in both cabinets and binary transfers; retain query parameters on legacy install redirects.",
-    "Extend native cross-platform QA, including Windows junctions and explicit unavailable fixture reporting."
+    "Add a dedicated locally approved files-read grant, independent browser identity and exact root-descriptor and grant-revision checks.",
+    "Verify encrypted directory listings, UTF-8 previews and bounded downloads by SHA-256; reject stale runtime generations, revoked grants and late replies without falling back to TLS.",
+    "Keep writes, terminal access, non-Linux scopes and production enrollment outside the pilot."
   ]
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.283 — 2026-12-04
+
+**Confined file-read root attestation.**
+
+- Bind Linux file-read policy to the actual anchored directory descriptor and reject symlink or replaced roots.
+- Preserve the existing tool catalog and file confinement; add regression coverage for owner-scoped encrypted reads.
+
 ## 0.2.282 — 2026-12-04
 
 **Terminal output reliability and native discovery.**

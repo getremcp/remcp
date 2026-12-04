@@ -1,8 +1,9 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {createE2eeIdentity,exportE2eeIdentity,importE2eeIdentity,e2eeFingerprint} from '../agent-e2ee-crypto.mjs';
 import {createE2eeVault} from './e2ee-vault.mjs';
 import {withE2eeVaultMutation} from './e2ee-vault-lock.mjs';
 import {configDir} from './env.mjs';
+import {FILE_READ_MODE,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity} from '../e2ee-file-read-policy.mjs';
 
 export function e2eePairingBinding(config){
   if(!config?.deviceId||typeof config.deviceToken!=='string'||!config.deviceToken||!config.serverUrl)
@@ -48,10 +49,11 @@ export async function initializeDeviceE2ee(config,{directory=configDir,rotate=fa
 // read access. The device owner must independently name every allowed tool.
 export function parseE2eePeerTools(mode,raw) {
   const tools=raw===undefined?undefined:String(raw).split(',');
-  if(mode==='read'&&!tools)throw new Error('Read-only E2EE peers require an explicit --tools allowlist');
+  if((mode==='read'||mode===FILE_READ_MODE)&&!tools)throw new Error('Read-only E2EE peers require an explicit --tools allowlist');
   if(tools&&(!tools.length||tools.length>64||
       tools.some(name=>!/^[_a-z0-9]{1,80}$/.test(name))||new Set(tools).size!==tools.length))
     throw new Error('Invalid tool allowlist');
+  if(mode===FILE_READ_MODE&&tools.some(name=>!FILE_READ_TOOLS.includes(name)))throw new Error('Invalid encrypted file-read tool allowlist');
   return tools;
 }
 export async function manageE2eePeer(config,action,flags,{directory=configDir,expectedDeviceKey,
@@ -81,11 +83,16 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
     }else{
       const publicKey=String(flags['public-key']||''),mode=String(flags.mode||'read');
       if(await e2eeFingerprint(publicKey)!==fingerprint)throw new Error('Public key does not match confirmed fingerprint');
-      if(!['read','control'].includes(mode))throw new Error('Peer mode must be read or control');
+      if(!['read','control',FILE_READ_MODE].includes(mode))throw new Error('Peer mode must be read, control or files-read');
+      const fileRoot=flags.root;
+      if(mode===FILE_READ_MODE&&!validFileReadRoot(fileRoot))throw new Error('File-read mode requires one explicit non-root Linux --root');
+      if(mode!==FILE_READ_MODE&&fileRoot!==undefined)throw new Error('--root requires files-read mode');
       if(record.peers.length>=32&&!record.peers.some(peer=>peer.fingerprint===fingerprint))
         throw new Error('Maximum 32 encryption peers');
       const tools=parseE2eePeerTools(mode,flags.tools);
-      const peer={fingerprint,publicKey,mode,...(tools?{tools}:{}),
+      const fileScope=mode===FILE_READ_MODE
+        ?{fileRoot,fileRootIdentity:await captureFileReadRootIdentity(fileRoot),fileGrantId:randomUUID()}:{};
+      const peer={fingerprint,publicKey,mode,...(tools?{tools}:{}),...fileScope,
         label:String(flags.label||'Trusted client').slice(0,80)};
       record.peers=[...record.peers.filter(item=>item.fingerprint!==fingerprint),peer];
     }

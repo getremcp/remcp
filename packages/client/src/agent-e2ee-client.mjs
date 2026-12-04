@@ -3,9 +3,11 @@ import { E2EE_PROTOCOL, E2EE_MESSAGE_LIMIT, e2eeFingerprint, sealE2eeMessage,
   sealE2eePacket, openE2eePacket, createE2eeReplayGuard } from './agent-e2ee-crypto.mjs';
 
 const decode=new TextDecoder('utf-8',{fatal:true});
-export function createE2eeDeviceClient({identity,deviceId,pinnedDevice,describe,dispatch}) {
+export function createE2eeDeviceClient({identity,deviceId,pinnedDevice,describe,dispatch,requiredFileReadRoot=/** @type {string|undefined} */ (undefined)}) {
   if(!identity?.keys||!pinnedDevice||typeof describe!=='function'||typeof dispatch!=='function')
     throw new Error('e2ee_client_configuration_required');
+  if(requiredFileReadRoot!==undefined&&(typeof requiredFileReadRoot!=='string'||!requiredFileReadRoot.startsWith('/')||requiredFileReadRoot.length>4096))throw new Error('e2ee_file_scope_required');
+  let fileEpoch,fileRuntimeId;
   const session=crypto.randomUUID(), replay=createE2eeReplayGuard();
   async function request(method,params,{signal}={}) {
     if(!['tools/list','tools/call'].includes(method))throw new Error('e2ee_method_denied');
@@ -15,6 +17,12 @@ export function createE2eeDeviceClient({identity,deviceId,pinnedDevice,describe,
         descriptor.fingerprint!==pinnedDevice||
         await e2eeFingerprint(descriptor.publicKey)!==pinnedDevice)
       throw new Error('e2ee_device_identity_changed');
+    if(requiredFileReadRoot!==undefined){
+      if(fileEpoch!==undefined&&fileEpoch!==descriptor.epoch)throw new Error('e2ee_file_session_changed');
+      fileEpoch=descriptor.epoch;
+      if(fileRuntimeId===undefined&&method!=='tools/list')throw new Error('e2ee_file_session_unverified');
+      params={...params,requiredFileReadRoot,...(fileRuntimeId===undefined?{}:{requiredFileRuntime:fileRuntimeId})};
+    }
     const call=crypto.randomUUID();
     const common={sender:identity,recipient:descriptor.publicKey,pinnedRecipient:pinnedDevice,
       device:deviceId,epoch:descriptor.epoch,session,call,direction:'request'};
@@ -45,6 +53,13 @@ export function createE2eeDeviceClient({identity,deviceId,pinnedDevice,describe,
     for(const part of opened){joined.set(part,offset);offset+=part.length;}
     const result=JSON.parse(decode.decode(joined));
     if(result.error)throw new Error(String(result.error.message||'e2ee_tool_failed'));
+    signal?.throwIfAborted();
+    if(requiredFileReadRoot!==undefined){
+      if(result.fileReadRoot!==requiredFileReadRoot||typeof result.fileRuntimeId!=='string'||
+        !/^[a-f0-9]{64}$/.test(result.fileRuntimeId))throw new Error('e2ee_file_scope_unverified');
+      if(fileRuntimeId!==undefined&&fileRuntimeId!==result.fileRuntimeId)throw new Error('e2ee_file_runtime_changed');
+      fileRuntimeId=result.fileRuntimeId;
+    }
     if(!Object.hasOwn(result,'result'))throw new Error('e2ee_response_invalid');
     return result.result;
   }
