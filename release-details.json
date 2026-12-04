@@ -1,9 +1,10 @@
 {
-  "version": "0.2.283",
-  "title": "Experimental owner-scoped encrypted Linux file access.",
+  "version": "0.2.284",
+  "title": "Lossless terminal output delivery.",
   "changes": [
-    "Add a dedicated locally approved files-read grant, independent browser identity and exact root-descriptor and grant-revision checks.",
-    "Verify encrypted directory listings, UTF-8 previews and bounded downloads by SHA-256; reject stale runtime generations, revoked grants and late replies without falling back to TLS.",
-    "Keep writes, terminal access, non-Linux scopes and production enrollment outside the pilot."
+    "Bound pattern-wait previews by the configured live response limit before advancing the sequential cursor.",
+    "Preserve unread output when input is accepted or the caller cancels an interaction; avoid replaying delivered partial prompts.",
+    "Keep oversized escaped output available through subsequent sequential reads.",
+    "Cover truncated wait results, successful and cancelled input, and Unicode backlog paging with regression tests."
   ]
 }

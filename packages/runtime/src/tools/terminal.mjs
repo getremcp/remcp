@@ -311,7 +311,9 @@ export async function waitForProcessOutputTool(args, extra = {}) {
   }
   throwIfAborted(extra.signal);
   const fullOutput = slice.join('\n');
-  const output = truncate(fullOutput, 64 * 1024);
+  // The text mirror also obeys the live response cap, including its header
+  // and unread-output notice. Bound the preview before committing the cursor.
+  const output = truncate(fullOutput, outputPageBudget('Unread output remains available via read_process_output.'));
   const end = session.droppedLines + session.lines.length;
   // Wait matching and ordinary reading have separate watermarks. Never
   // consume unread output that was omitted by this response or an earlier wait.
@@ -350,6 +352,7 @@ export async function interactWithProcessTool(args, extra = {}) {
 
   throwIfAborted(extra.signal);
   const initialCursor = session.droppedLines + session.lines.length;
+  const initialColumn = session.partial.length;
   const stdin = session.child?.stdin;
   if (!stdin || stdin.destroyed || session.stdinClosed) {
     fail(`Process ${pid} no longer accepts input`);
@@ -361,27 +364,28 @@ export async function interactWithProcessTool(args, extra = {}) {
     session.stdinClosed = true;
     fail(`Could not write to process ${pid}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // Only commit the response boundary after stdin accepted the write.
-  session.cursor = initialCursor;
-  session.cursorColumn = 0;
-  session.waitCursor = initialCursor;
-  session.waitCursorColumn = 0;
-  session.lastPartialRead = null;
-  session.lastPartialLineIndex = null;
+  // Wait for activity after the write boundary, independently of whether
+  // the sequential cursor still has unread output. Sending stdin must not
+  // discard that backlog or rewind a partial line already delivered.
+  const hasResponse = () => {
+    const end = session.droppedLines + session.lines.length;
+    return end > initialCursor || (end === initialCursor && session.partial.length > initialColumn);
+  };
   const deadline = performance.now() + timeoutMs;
-  while (!hasNewOutput(session) && (!session.exited || session.outputPending) && performance.now() < deadline) {
+  while (!hasResponse() && (!session.exited || session.outputPending) && performance.now() < deadline) {
     throwIfAborted(extra.signal);
     await waitForProcessActivity(session, Math.max(0, deadline - performance.now()), extra.signal);
   }
   throwIfAborted(extra.signal);
-  const slice = readNewOutput(session, 200, 32 * 1024, outputPageBudget());
+  const unreadNotice = 'Unread output remains available via read_process_output.';
+  const slice = readNewOutput(session, 200, 32 * 1024, outputPageBudget(unreadNotice));
   advanceWaitWatermark(session);
   const status = describeSession(session);
   const output = slice.join('\n');
   return terminalStructured({
     ...status,
     output,
-  }, [`pid ${pid} ${status.status}`, output].filter(Boolean).join('\n'));
+  }, [`pid ${pid} ${status.status}`, output, hasNewOutput(session) ? unreadNotice : ''].filter(Boolean).join('\n'));
 }
 
 export async function forceTerminateTool(args) {

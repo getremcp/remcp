@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.284 — 2026-12-04
+
+**Lossless terminal output delivery.**
+
+- Bound pattern-wait previews by the configured live response limit before advancing the sequential cursor.
+- Preserve unread output when input is accepted or the caller cancels an interaction; avoid replaying delivered partial prompts.
+- Keep oversized escaped output available through subsequent sequential reads.
+- Cover truncated wait results, successful and cancelled input, and Unicode backlog paging with regression tests.
+
 ## 0.2.283 — 2026-12-04
 
 **Confined file-read root attestation.**

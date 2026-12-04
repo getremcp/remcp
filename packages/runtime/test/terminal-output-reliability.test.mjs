@@ -166,3 +166,101 @@ test('exit status does not hide late stdout or split an unfinished line',async()
   assert.equal(final.output,'tail\nlast');assert.equal(final.hasMore,false);
  }finally{releaseProcessChild(s);}
 });
+
+test('wait respects the configured live response budget before consuming unread output',async()=>{
+ const previous=liveConfig('maxOutputBytes');
+ const s=session();
+ try{
+  applyLiveConfig('maxOutputBytes',1024);
+  const original=String.fromCharCode(1).repeat(600)+'MID😀'+String.fromCharCode(2).repeat(600)+' END-WAIT';
+  appendProcessOutput(s,original+'\n');
+  markProcessExited(s,0,null);
+  const wait=await invokeTool('wait_for_process_output',{pid:s.pid,pattern:'END-WAIT',timeout_ms:0});
+  assert.equal(wait.structuredContent.matched,true);
+  assert.match(wait.structuredContent.output,/truncated/);
+  assert.equal(s.cursor,0,'a preview cannot consume the omitted output');
+  assert.match(body(wait),/Unread output remains available/);
+  assert.ok(Buffer.byteLength(JSON.stringify(wait.content[0].text))<=1024);
+  let got='';
+  for(let i=0;i<100;i++){
+   const read=await invokeTool('read_process_output',{pid:s.pid});
+   got+=read.structuredContent.output;
+   if(!read.structuredContent.hasMore)break;
+  }
+  assert.equal(got,original);
+  const retry=await invokeTool('wait_for_process_output',{pid:s.pid,pattern:'END-WAIT',timeout_ms:0});
+  assert.equal(retry.structuredContent.matched,false);
+ }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+});
+test('small wait results remain exact and consumed under a small live budget',async()=>{
+ const previous=liveConfig('maxOutputBytes');
+ const s=session();
+ try{
+  applyLiveConfig('maxOutputBytes',1024);
+  appendProcessOutput(s,'READY😀\n');
+  markProcessExited(s,0,null);
+  const wait=await invokeTool('wait_for_process_output',{pid:s.pid,pattern:'READY',timeout_ms:0});
+  assert.equal(wait.structuredContent.matched,true);
+  assert.equal(wait.structuredContent.output,'READY😀');
+  assert.equal(s.cursor,1);
+  assert.equal((await invokeTool('read_process_output',{pid:s.pid})).structuredContent.output,'');
+ }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+});
+
+test('successful interaction retains previously unread output in chronological order',async()=>{
+ const s=session();
+ appendProcessOutput(s,'unread-before\n');
+ s.child={stdin:{destroyed:false,write(){appendProcessOutput(s,'echo:hello\n');return true;}}};
+ try{
+  const result=await invokeTool('interact_with_process',{pid:s.pid,input:'hello',timeout_ms:0});
+  assert.equal(isError(result),false,body(result));
+  assert.equal(result.structuredContent.output,'unread-before\necho:hello');
+  assert.equal((await invokeTool('read_process_output',{pid:s.pid})).structuredContent.output,'');
+ }finally{markProcessExited(s,0,null);}
+});
+test('interaction does not replay a previously delivered partial prompt',async()=>{
+ const s=session();
+ appendProcessOutput(s,'READY:');
+ await invokeTool('read_process_output',{pid:s.pid});
+ s.child={stdin:{destroyed:false,write(){appendProcessOutput(s,' answer\n');return true;}}};
+ try{
+  const result=await invokeTool('interact_with_process',{pid:s.pid,input:'hello',timeout_ms:0});
+  assert.equal(isError(result),false,body(result));
+  assert.equal(result.structuredContent.output,' answer');
+  assert.equal((await invokeTool('read_process_output',{pid:s.pid})).structuredContent.output,'');
+ }finally{markProcessExited(s,0,null);}
+});
+test('cancelled interaction preserves output not yet delivered to any caller',async()=>{
+ const s=session(),controller=new AbortController();
+ appendProcessOutput(s,'unread-before\n');
+ s.child={stdin:{destroyed:false,write(){return true;}}};
+ try{
+  const pending=invokeTool('interact_with_process',{pid:s.pid,input:'hello',timeout_ms:5000},{signal:controller.signal});
+  assert.equal(s.waiters.length,1);
+  controller.abort();
+  assert.equal(isError(await pending),true);
+  assert.equal((await invokeTool('read_process_output',{pid:s.pid})).structuredContent.output,'unread-before');
+ }finally{markProcessExited(s,0,null);}
+});
+
+test('interaction pages an oversized backlog without hiding the new response',async()=>{
+ const previous=liveConfig('maxOutputBytes');
+ const s=session();
+ try{
+  applyLiveConfig('maxOutputBytes',1024);
+  const backlog=String.fromCharCode(1).repeat(1000)+'😀';
+  appendProcessOutput(s,backlog);
+  s.child={stdin:{destroyed:false,write(){appendProcessOutput(s,' answer\n');return true;}}};
+  const result=await invokeTool('interact_with_process',{pid:s.pid,input:'hello',timeout_ms:0});
+  assert.equal(isError(result),false,body(result));
+  assert.match(body(result),/Unread output remains available/);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.content[0].text))<=1024);
+  let got=result.structuredContent.output;
+  for(let i=0;i<100;i++){
+   const read=await invokeTool('read_process_output',{pid:s.pid});
+   got+=read.structuredContent.output;
+   if(!read.structuredContent.hasMore)break;
+  }
+  assert.equal(got,backlog+' answer');
+ }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
+});
