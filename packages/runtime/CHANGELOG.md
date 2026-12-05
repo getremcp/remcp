@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.285 — 2026-12-05
+
+**Reduced redundant Linux screen-frame copying.**
+
+- Reuse the already detached immutable RGB bytes when a GStreamer frame has exactly the expected packed length, avoiding a redundant full-frame copy.
+- Preserve the existing padded-row and trailing-byte semantics, size bounds, OS-approved capture and video profile limits.
+- Exercise packed and padded RGB cases and synthetic WebRTC decoding without recording the desktop. End-to-end FPS depends on codec, device and load.
+
 ## 0.2.284 — 2026-12-04
 
 **Lossless terminal output delivery.**

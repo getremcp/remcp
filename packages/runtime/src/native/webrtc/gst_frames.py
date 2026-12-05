@@ -18,6 +18,22 @@ FRAME_BYTES = WIDTH * HEIGHT * 3
 Gst.init(None)
 
 
+def _packed_rgb(raw, width, height):
+    """Reuse the detached immutable bytes only for an exactly packed frame."""
+    row = width * 3
+    frame_bytes = row * height
+    if len(raw) < frame_bytes or len(raw) > frame_bytes + height * 256:
+        raise RuntimeError("Invalid or oversized capture buffer")
+    # The caller already copied the mapped buffer before unmapping it.
+    # Avoid a second full-frame copy when there is no row or tail padding.
+    if len(raw) == frame_bytes:
+        return raw
+    stride = len(raw) // height
+    if stride < row or stride > row + 256:
+        raise RuntimeError("Unexpected video stride")
+    return b"".join(raw[y * stride:y * stride + row] for y in range(height))
+
+
 class GstFrameBridge:
     def __init__(self, *, test_pattern=False, fd=None, node_id=None, serial=None,
                  video_profile="balanced"):
@@ -97,13 +113,7 @@ class GstFrameBridge:
                 raw = bytes(info.data)
             finally:
                 buffer.unmap(info)
-            if len(raw) < self.frame_bytes or len(raw) > self.frame_bytes + self.height * 256:
-                raise RuntimeError("Invalid or oversized capture buffer")
-            stride = len(raw) // self.height
-            if stride < self.width * 3 or stride > self.width * 3 + 256:
-                raise RuntimeError("Unexpected video stride")
-            self._last_rgb = b"".join(
-                raw[y * stride:y * stride + self.width * 3] for y in range(self.height))
+            self._last_rgb = _packed_rgb(raw, self.width, self.height)
         frame = VideoFrame(self.width, self.height, format="rgb24")
         plane = frame.planes[0]
         if plane.line_size == self.width * 3:

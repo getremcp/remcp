@@ -1,10 +1,9 @@
 {
-  "version": "0.2.284",
-  "title": "Lossless terminal output delivery.",
+  "version": "0.2.285",
+  "title": "Reduced redundant Linux screen-frame copying.",
   "changes": [
-    "Bound pattern-wait previews by the configured live response limit before advancing the sequential cursor.",
-    "Preserve unread output when input is accepted or the caller cancels an interaction; avoid replaying delivered partial prompts.",
-    "Keep oversized escaped output available through subsequent sequential reads.",
-    "Cover truncated wait results, successful and cancelled input, and Unicode backlog paging with regression tests."
+    "Reuse the already detached immutable RGB bytes when a GStreamer frame has exactly the expected packed length, avoiding a redundant full-frame copy.",
+    "Preserve the existing padded-row and trailing-byte semantics, size bounds, OS-approved capture and video profile limits.",
+    "Exercise packed and padded RGB cases and synthetic WebRTC decoding without recording the desktop. End-to-end FPS depends on codec, device and load."
   ]
 }
