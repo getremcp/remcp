@@ -2,7 +2,7 @@ import { normalizePointerButton, windowsKeyboardSequence, keyboardShortcutFromAr
 import { msaaBrowserSnapshot, windowsUiRootScript } from './desktop-windows-msaa.mjs';
 import { strictWindowsActionGate } from './desktop-windows-action-guard.mjs';
 import { windowsWindowSelector } from './desktop-windows-window-selector.mjs';
-import { winFormsEditInterop } from './desktop-windows-winforms-edit.mjs';
+import { winFormsEditLoader } from './desktop-windows-winforms-edit.mjs';
 import { windowsInteropLoad } from './windows-interop.mjs';
 import { quoteWindowsArgument } from './windows-argv.mjs';
 import path from 'node:path';
@@ -49,7 +49,7 @@ export async function uiSnapshot(args = {}, {runPowerShellFn=runPowerShell}={}) 
   const browserDom = args.browser_dom === true;
   const script = String.raw`
 Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes
-${winFormsEditInterop}
+${winFormsEditLoader}
 ${windowsUiRootScript(args)}
 $windowForeground=($h -eq [RMFG]::GetForegroundWindow())
 $browserProvider=$null
@@ -107,7 +107,7 @@ while($q.Count -gt 0 -and $seen -lt ${maxNodes}){
   $selected=$null;$scrollH=$false;$scrollV=$false;$scrollHPct=$null;$scrollVPct=$null;$defaultAction=$null
   $nativeWinForms=($c.ControlType.ProgrammaticName -eq 'ControlType.Pane' -and $c.ClassName -match '^WindowsForms10\.EDIT')
   $verifiedPlainEdit=$false
-  if($nativeWinForms){try{$verifiedPlainEdit=[RMWinFormsEdit]::IsOrdinary([IntPtr]::new([int]$e.Current.NativeWindowHandle),$h,[uint32]$rootPid,[string]$e.Current.ClassName,[bool]$e.Current.IsPassword)}catch{}}
+  if($nativeWinForms){Initialize-RemcpWinFormsEdit;try{$verifiedPlainEdit=[RMWinFormsEdit]::IsOrdinary([IntPtr]::new([int]$e.Current.NativeWindowHandle),$h,[uint32]$rootPid,[string]$e.Current.ClassName,[bool]$e.Current.IsPassword)}catch{}}
   $privateField=($c.IsPassword -or $e.Current.IsPassword -or ($c.Name -match 'password|passphrase|passcode|secret|token|otp|recovery.*code|\bpin\b') -or ($nativeWinForms -and -not $verifiedPlainEdit))
   try{$p=$e.GetCachedPattern([System.Windows.Automation.InvokePattern]::Pattern);if($p){[void]$patterns.Add('invoke')}}catch{}
   if(-not $privateField){$p=$null;try{$p=[System.Windows.Automation.ValuePattern]$e.GetCachedPattern([System.Windows.Automation.ValuePattern]::Pattern)}catch{};if(-not $p){try{$p=[System.Windows.Automation.ValuePattern]$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}catch{}};if($p){try{$value=$p.Current.Value;[void]$patterns.Add('value')}catch{}}}
@@ -136,7 +136,7 @@ while($q.Count -gt 0 -and $seen -lt ${maxNodes}){
    catch{$children=$null}
    if($children){for($i=0;$i -lt $children.Count;$i++){$q.Enqueue([pscustomobject]@{e=$children.Item($i);d=$d+1;parent=$id})}}
   }
- }catch{}
+ }catch{if($script:remcpWinFormsEditBlocked){throw}}
 }
 [pscustomobject]@{platform='win32';count=$o.Count;nodes=@($o);truncated=($q.Count -gt 0);max_nodes=${maxNodes};browser_dom=[pscustomobject]@{requested=${browserDom ? '$true' : '$false'};available=($null -ne $browserProvider);provider=$browserProvider}}|ConvertTo-Json -Compress -Depth 8`;
   const { stdout } = await runPowerShellFn(script, { label:'UI snapshot', timeout:30_000 });
@@ -174,7 +174,7 @@ export async function uiAction(args = {}, { runPowerShellFn = runPowerShell } = 
   if (action === 'set_range_value' && !Number.isFinite(numericValue)) throw new Error('set_range_value requires a finite numeric value');
   const script = String.raw`
 Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes
-${action==='set_value'?winFormsEditInterop:''}
+${action==='set_value'&&args.strict_target_id===true?winFormsEditLoader:''}
 ${windowsUiRootScript(args)}
 ${strictWindowsActionGate(args)}
 ${action==='click'&&args.strict_target_id!==true?windowsInteropLoad('ui-mouse'):''}
@@ -184,17 +184,19 @@ while($q.Count -gt 0 -and -not $found -and $visited -lt 10000){
  try{
   $rid='win:'+($e.GetRuntimeId()-join '.')
   $r=$e.Current.ControlType.ProgrammaticName.Replace('ControlType.','')
-  if(${action==='set_value'&&args.strict_target_id===true?'$true':'$false'} -and $r -eq 'Pane' -and $e.Current.ClassName -match '^WindowsForms10\.EDIT'){
+  if(${action==='set_value'&&args.strict_target_id===true?'$true':'$false'} -and $rid -eq '${id}' -and $r -eq 'Pane' -and $e.Current.ClassName -match '^WindowsForms10\.EDIT'){
+   Initialize-RemcpWinFormsEdit
    try{if([RMWinFormsEdit]::IsOrdinary([IntPtr]::new([int]$e.Current.NativeWindowHandle),$h,[uint32]$rootPid,[string]$e.Current.ClassName,[bool]$e.Current.IsPassword)){$r='Edit'}}catch{}
   }
   if(('${id}' -eq '' -or $rid -eq '${id}') -and ('${name}' -eq '' -or $e.Current.Name -like '*${name}*') -and ('${role}' -eq '' -or $r -like '*${role}*') -and ('${automationId}' -eq '' -or $e.Current.AutomationId -eq '${automationId}')){$found=$e;break}
   $children=$e.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
   for($i=0;$i -lt $children.Count;$i++){$q.Enqueue($children.Item($i))}
- }catch{}
+ }catch{${action==='set_value'&&args.strict_target_id===true?'if($script:remcpWinFormsEditBlocked){throw}':''}}
 }
 if(-not $found){throw 'UI element not found'}
 $nativePlainEdit=$false
 if(${action==='set_value'&&args.strict_target_id===true?'$true':'$false'} -and $found.Current.ClassName -match '^WindowsForms10\.EDIT'){
+ Initialize-RemcpWinFormsEdit
  try{$nativePlainEdit=[RMWinFormsEdit]::IsOrdinary([IntPtr]::new([int]$found.Current.NativeWindowHandle),$h,[uint32]$rootPid,[string]$found.Current.ClassName,[bool]$found.Current.IsPassword)}catch{}
 }
 $resolvedRole=if($nativePlainEdit){'Edit'}else{$found.Current.ControlType.ProgrammaticName.Replace('ControlType.','')}

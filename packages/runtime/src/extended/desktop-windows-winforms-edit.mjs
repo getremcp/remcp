@@ -1,7 +1,7 @@
 // Narrow, audited Win32 bridge for UIA Pane-backed WinForms EDIT controls.
 // Never fall back to keystrokes, coordinates, clipboard or arbitrary HWNDs.
 export const winFormsEditInterop = String.raw`
-Add-Type -TypeDefinition @'
+Add-Type -ErrorAction Stop -TypeDefinition @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -78,4 +78,23 @@ public static class RMWinFormsEdit {
   }
 }
 '@
+`;
+
+// A native edit helper is needed only for a matching WinForms control.
+// A policy/compilation failure remains terminal for that operation: do not
+// retry, load a different binary, or fall back to an unverified text action.
+export const winFormsEditLoader = String.raw`
+$script:remcpWinFormsEditLoaded=$false
+$script:remcpWinFormsEditBlocked=$false
+function Initialize-RemcpWinFormsEdit {
+ if($script:remcpWinFormsEditBlocked){throw 'REMCP_WINDOWS_SOURCE_BLOCKED: WinForms helper compilation failed'}
+ if($script:remcpWinFormsEditLoaded){return}
+ try{
+${winFormsEditInterop}
+  $script:remcpWinFormsEditLoaded=$true
+ }catch{
+  $script:remcpWinFormsEditBlocked=$true
+  throw 'REMCP_WINDOWS_SOURCE_BLOCKED: WinForms helper compilation failed'
+ }
+}
 `;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.286 — 2026-12-06
+
+**Windows runtime diagnostics and native-helper initialization.**
+
+- Initialize the WinForms native helper only for a matching native control; ordinary UI Automation writes no longer initialize an unused compiler.
+- Treat a compiler or policy refusal as a terminal error for that operation, without retrying a blocked helper or falling back to unverified input actions.
+- Keep antivirus protection enabled and require security review of missing runtime or failed handshake symptoms before an approved recovery. Source-only package integrity is not an antivirus verdict.
+- The original Kaspersky Premium incident remains open pending affected-version verification and vendor follow-up.
+
 ## 0.2.285 — 2026-12-05
 
 **Reduced redundant Linux screen-frame copying.**

@@ -37,9 +37,29 @@ export async function doctorDeadline(promise, timeoutMs) {
 export function missingRuntimeHint(platform = process.platform) {
   const repair = `npx --yes ${PACKAGE_NAME}@latest update`;
   if (platform !== 'win32') return `Reinstall with: ${repair}`;
-  return 'Windows runtime missing: first inspect antivirus quarantine and package integrity. ' +
-    'Keep protection enabled; do not restore flagged files or add broad exclusions. ' +
-    `After the cause is verified and an approved release is available, repair with: ${repair} --repair --no-restart. Run remcp doctor before starting the bridge.`;
+  return windowsRuntimeFailureHint('Windows runtime missing');
+}
+
+function windowsRuntimeFailureHint(reason) {
+  return reason + ': the cause is not established. First inspect antivirus quarantine and package integrity. ' +
+    'Keep protection enabled; do not restore or execute flagged files, add exclusions, or repeatedly reinstall. ' +
+    'If protection blocked the runtime, stop and obtain security review. After the cause is verified and an exact approved release pair is available, follow its official recovery instructions. Run remcp doctor before starting the bridge.';
+}
+
+// A failed handshake alone is not proof of quarantine. Do not prescribe
+// executing the failed payload or fetching an unreviewed latest version.
+export function runtimeFailureGuidance(verdict, platform = process.platform) {
+  if (platform !== 'win32') return {
+    hint: verdict === 'runtime-handshake-failed'
+      ? 'Run the entry above by hand to see its output, then reinstall with: npx --yes @remcp/remcp@latest update'
+      : missingRuntimeHint(platform),
+  };
+  return {
+    quarantineStatus: 'unverified',
+    securityReviewRequired: true,
+    hint: verdict === 'runtime-handshake-failed'
+      ? windowsRuntimeFailureHint('Windows runtime handshake failed') : missingRuntimeHint(platform),
+  };
 }
 
 export async function diagnoseLocalRuntime(cfg) {
@@ -66,12 +86,12 @@ export async function diagnoseLocalRuntime(cfg) {
     diagnosis.entryExists = false;
     diagnosis.verdict = 'runtime-not-installed';
     diagnosis.error = error instanceof Error ? error.message : String(error);
-    diagnosis.hint = missingRuntimeHint();
+    Object.assign(diagnosis, runtimeFailureGuidance(diagnosis.verdict));
     return diagnosis;
   }
   if (!diagnosis.entryExists) {
     diagnosis.verdict = 'runtime-entry-missing';
-    diagnosis.hint = missingRuntimeHint();
+    Object.assign(diagnosis, runtimeFailureGuidance(diagnosis.verdict));
     return diagnosis;
   }
   try {
@@ -102,7 +122,7 @@ export async function diagnoseLocalRuntime(cfg) {
   } catch (error) {
     diagnosis.verdict = 'runtime-handshake-failed';
     diagnosis.error = error instanceof Error ? error.message : String(error);
-    diagnosis.hint = 'Run the entry above by hand to see its output, then reinstall with: npx --yes @remcp/remcp@latest update';
+    Object.assign(diagnosis, runtimeFailureGuidance(diagnosis.verdict));
     return diagnosis;
   }
 }

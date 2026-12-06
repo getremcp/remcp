@@ -1,9 +1,10 @@
 {
-  "version": "0.2.285",
-  "title": "Reduced redundant Linux screen-frame copying.",
+  "version": "0.2.286",
+  "title": "Windows runtime diagnostics and native-helper initialization.",
   "changes": [
-    "Reuse the already detached immutable RGB bytes when a GStreamer frame has exactly the expected packed length, avoiding a redundant full-frame copy.",
-    "Preserve the existing padded-row and trailing-byte semantics, size bounds, OS-approved capture and video profile limits.",
-    "Exercise packed and padded RGB cases and synthetic WebRTC decoding without recording the desktop. End-to-end FPS depends on codec, device and load."
+    "Initialize the WinForms native helper only for a matching native control; ordinary UI Automation writes no longer initialize an unused compiler.",
+    "Treat a compiler or policy refusal as a terminal error for that operation, without retrying a blocked helper or falling back to unverified input actions.",
+    "Keep antivirus protection enabled and require security review of missing runtime or failed handshake symptoms before an approved recovery. Source-only package integrity is not an antivirus verdict.",
+    "The original Kaspersky Premium incident remains open pending affected-version verification and vendor follow-up."
   ]
 }
