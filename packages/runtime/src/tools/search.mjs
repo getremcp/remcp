@@ -3,6 +3,7 @@ import { constants, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRipgrepContextCollector, formatContentResult } from './search-context.mjs';
+import { readBoundedSearchFile } from './search-bounded-read.mjs';
 import { openDirectoryPath, openRegularFile } from './files.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
 import {
@@ -18,7 +19,6 @@ import { clampInteger, displayPath, fail, globToRegExp, looksBinary, requireStri
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', '.cache', '__pycache__', '.venv', 'venv']);
 const SKIP_GLOBS = [...SKIP_DIRECTORIES].flatMap(name => [`!**/${name}/`, `!**/${name}/**`]);
 const HIDDEN_GLOBS = ['!**/.*', '!**/.*/**'];
-const MAX_FALLBACK_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_PATTERN_LENGTH = 400;
 
 let ripgrepPath;
@@ -363,7 +363,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
 async function runFallback(session, { target, matcher, searchType, filePattern, ignoreCase, contextLines, maxResults, includeHidden, includeIgnored }) {
   const fileGlobs = splitGlobs(filePattern).map(glob => searchGlobMatcher(glob));
   const nameGlob = searchType === 'files' ? fileNameMatcher(session.pattern, ignoreCase) : null;
-  let collected = 0;
+  let collected = 0, skippedOversize = 0;
   await walk(target, {
     includeHidden,
     skipDirectories: includeIgnored ? new Set() : SKIP_DIRECTORIES,
@@ -379,9 +379,10 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
       appendSearchResults(session, [displayPath(file.displayPath)]);
       return;
     }
-    if (!file.info.isFile() || file.info.size > MAX_FALLBACK_FILE_BYTES) return;
-    const buffer = await file.handle.readFile();
-    if (looksBinary(buffer)) return;
+    if (!file.info.isFile()) return;
+    const buffer = await readBoundedSearchFile(file, () => session.status !== 'running');
+    if (buffer === null) { skippedOversize += 1; return; }
+    if (!buffer || looksBinary(buffer)) return;
     const lines = splitLines(buffer.toString('utf8'));
     for (let index = 0; index < lines.length; index += 1) {
       if (session.status !== 'running' || collected >= maxResults || session.resultBudgetReached) return;
@@ -397,6 +398,10 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
       appendSearchResults(session, [formatContentResult(file.displayPath, index + 1, lines[index], context)]);
     }
   });
+  if (session.status === 'running' && skippedOversize) {
+    const warning = `Fallback skipped ${skippedOversize} file(s) exceeding the 2 MiB limit; content results may be incomplete. Use ripgrep for larger files.`;
+    session.warning = [session.warning, warning].filter(Boolean).join('; ');
+  }
   finishSearchSession(session, session.status === 'running' ? (collected >= maxResults || session.resultBudgetReached ? 'capped' : 'completed') : session.status);
 }
 

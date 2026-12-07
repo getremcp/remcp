@@ -1,10 +1,10 @@
 {
-  "version": "0.2.289",
-  "title": "Preserve complete search matches when context and pagination are requested.",
+  "version": "0.2.290",
+  "title": "Bound dependency-free content search reads and report incomplete coverage.",
   "changes": [
-    "Count actual content matches rather than context rows or separator lines toward maxResults and page offsets.",
-    "Keep before/after context together with each match, including overlapping matches and file boundaries.",
-    "Parse NUL-delimited ripgrep paths safely, retain descriptor-pinned paths, bound streamed lines and omit binary-only diagnostics.",
-    "Add four regression tests covering caps, pagination, overlapping context, complex filenames, large files and binary diagnostics."
+    "Report the count of eligible files skipped by the 2 MiB fallback limit without hiding smaller-file matches or affecting file-name search.",
+    "Read only the admitted file descriptor, with an explicit byte cap and one-byte overflow probe, including files that grow after admission.",
+    "Preserve exact-limit and short-read files, cancellation, descriptor identity, and existing search policy.",
+    "Stabilize the late-mutation deduplication regression fixture without changing production timeouts or mutation replay behavior."
   ]
 }

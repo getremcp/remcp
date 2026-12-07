@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.290 — 2026-12-07
+
+**Bound dependency-free content search reads and report incomplete coverage.**
+
+- Report the count of eligible files skipped by the 2 MiB fallback limit without hiding smaller-file matches or affecting file-name search.
+- Read only the admitted file descriptor, with an explicit byte cap and one-byte overflow probe, including files that grow after admission.
+- Preserve exact-limit and short-read files, cancellation, descriptor identity, and existing search policy.
+- Stabilize the late-mutation deduplication regression fixture without changing production timeouts or mutation replay behavior.
+
 ## 0.2.289 — 2026-12-07
 
 **Preserve complete search matches when context and pagination are requested.**

@@ -267,26 +267,32 @@ test('already_applied is verified only when the adapter reports no write',async(
 
 test('mutating execution times out as unknown and replay cannot repeat a late action',async()=>{
  let invocations=0;
- let finish;
+ let finish,release;
+ const verified={structuredContent:{target_id:target,action:'fill_form',result:{
+  filled:1,verified_fields:1,verified:true,submitted:false}}};
  const adapter={browserAction:()=>{
   invocations++;
-  return new Promise(resolve=>{finish=resolve});
+  return new Promise(resolve=>{
+   finish=resolve;
+   // Measure the late settlement from adapter entry, not journal reservation.
+   // Slow journal I/O must not consume the fixture's simulated action delay.
+   release=setTimeout(()=>resolve(verified),350);
+  });
  }};
  const args=form('99999999-9999-4999-8999-999999999999',{timeout_ms:120});
- // A bounded delayed settlement makes the pre-fix behavior fail rather than hang.
- const release=setTimeout(()=>finish?.({structuredContent:{target_id:target,action:'fill_form',result:{
-  filled:1,verified_fields:1,verified:true,submitted:false}}}),350);
  try{
   const result=(await execute(args,adapter)).structuredContent;
   assert.equal(result.status,'outcome_unknown');
   assert.equal(result.verified,false);
   assert.equal(result.reason,'operation_timed_out_reinspect_before_retry');
+  assert.equal(typeof finish,'function');
+  finish(verified);
+  await new Promise(resolve=>setImmediate(resolve));
   const replay=(await execute(args,adapter)).structuredContent;
   assert.equal(replay.replayed,true);
   assert.equal(replay.status,'outcome_unknown');
   assert.equal(invocations,1,'never repeat a timed-out mutation');
- }finally{clearTimeout(release);finish?.({structuredContent:{target_id:target,action:'fill_form',result:{
-  filled:1,verified_fields:1,verified:true,submitted:false}}})}
+ }finally{clearTimeout(release);finish?.(verified)}
 });
 
 test('app-task mutation timeout is durable, and late success never upgrades its result',async()=>{
