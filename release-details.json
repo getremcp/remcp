@@ -1,10 +1,11 @@
 {
-  "version": "0.2.287",
-  "title": "Stable direct-file search result paths on Linux.",
+  "version": "0.2.288",
+  "title": "Consistent hidden and ignored-directory search filters.",
   "changes": [
-    "Return the requested file path instead of an internal process file descriptor for direct ripgrep matches and context lines.",
-    "Keep descriptor-pinned reads, existing file access checks and command policy unchanged.",
-    "Honor filename filters for direct-file searches, intersect independent name and filePattern filters for directory searches, and match case-insensitive filename globs with or without ripgrep.",
-    "Add regression coverage for regex, literal, context and filtered searches, including the dependency-free scanner."
+    "Keep generated and dependency directories excluded even when positive filename globs are supplied.",
+    "Keep hidden descendants excluded unless explicitly enabled, while allowing explicitly selected roots and ordinary files named build.",
+    "Traverse from the opened root, preserve returned paths and avoid ambient ripgrep configuration or executable resolution from the searched directory.",
+    "Match relative filename and content-filter globs consistently across both engines, including root-anchored and recursive paths.",
+    "Add regression coverage for all combinations of hidden and ignored opt-ins and both search engines."
   ]
 }

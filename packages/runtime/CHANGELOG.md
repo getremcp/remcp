@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.288 — 2026-12-07
+
+**Consistent hidden and ignored-directory search filters.**
+
+- Keep generated and dependency directories excluded even when positive filename globs are supplied.
+- Keep hidden descendants excluded unless explicitly enabled, while allowing explicitly selected roots and ordinary files named build.
+- Traverse from the opened root, preserve returned paths and avoid ambient ripgrep configuration or executable resolution from the searched directory.
+- Match relative filename and content-filter globs consistently across both engines, including root-anchored and recursive paths.
+- Add regression coverage for all combinations of hidden and ignored opt-ins and both search engines.
+
 ## 0.2.287 — 2026-12-07
 
 **Stable direct-file search result paths on Linux.**

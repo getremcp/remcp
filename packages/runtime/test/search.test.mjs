@@ -77,6 +77,114 @@ test('directory filename search intersects name and filePattern filters', async 
   }
 });
 
+test('positive search globs cannot override the default ignored-directory exclusions', async () => {
+  const directory = join(root, 'ignore-precedence');
+  for (const name of ['src', 'build', 'dist', 'node_modules', '.cache', '.hidden']) {
+    mkdirSync(join(directory, name), { recursive: true });
+    writeFileSync(join(directory, name, name.replace(/^\./, '') + '.js'), 'qa-needle\n');
+  }
+  for (const options of [
+    { pattern: 'qa-needle', filePattern: '*.js' },
+    { pattern: '*.js', searchType: 'files' },
+    { pattern: '*.js', searchType: 'files', filePattern: '*.js' },
+  ]) {
+    for (const [includeIgnored, includeHidden] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const result = await invokeTool('start_search', { path: directory, ...options, includeIgnored, includeHidden });
+      assert.equal(isError(result), false);
+      const id = sessionIdOf(result);
+      await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }))));
+      const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }));
+      assert.match(output, /src\.js/);
+      for (const file of ['build.js', 'dist.js', 'node_modules.js']) {
+        assert.equal(output.includes(file), includeIgnored, JSON.stringify({ options, includeIgnored, includeHidden, file, output }));
+      }
+      assert.equal(output.includes('cache.js'), includeIgnored && includeHidden);
+      assert.equal(output.includes('hidden.js'), includeHidden);
+    }
+  }
+});
+
+test('wildcards respect hidden opt-in while explicit roots and ordinary build files remain searchable', async () => {
+  const directory = join(root, 'hidden-precedence');
+  for (const name of ['src', 'build', '.hidden']) mkdirSync(join(directory, name), { recursive: true });
+  writeFileSync(join(directory, 'src', 'build'), 'qa-needle\n');
+  writeFileSync(join(directory, 'src', 'space name.txt'), 'qa-needle\n');
+  writeFileSync(join(directory, '.hidden', 'private.txt'), 'qa-needle\n');
+  writeFileSync(join(directory, '.dotfile'), 'qa-needle\n');
+  writeFileSync(join(directory, 'build', 'generated.txt'), 'qa-needle\n');
+  const cases = [
+    [{ path: directory, pattern: '*', searchType: 'files' }, ['space name.txt'], ['private.txt', '.dotfile', 'generated.txt']],
+    [{ path: directory, pattern: 'qa-needle', filePattern: '*' }, ['space name.txt'], ['private.txt', '.dotfile', 'generated.txt']],
+    [{ path: directory, pattern: '*', searchType: 'files', includeHidden: true }, ['private.txt', '.dotfile'], ['generated.txt']],
+    [{ path: join(directory, '.hidden'), pattern: '*', searchType: 'files' }, ['private.txt'], ['generated.txt']],
+    [{ path: join(directory, 'build'), pattern: 'qa-needle', filePattern: '*' }, ['generated.txt'], ['private.txt']],
+    [{ path: join(directory, '.dotfile'), pattern: 'qa-needle' }, ['.dotfile'], ['private.txt']],
+  ];
+  for (const [options, present, absent] of cases) {
+    const result = await invokeTool('start_search', options);
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }));
+    for (const name of present) assert.ok(output.includes(name), JSON.stringify({ options, name, output }));
+    for (const name of absent) assert.ok(!output.includes(name), JSON.stringify({ options, name, output }));
+    if (options.path === directory) assert.ok(output.includes(join('hidden-precedence', 'src', 'build')), output);
+    assert.doesNotMatch(output, /\/proc\/(?:self|\d+)\/fd\//);
+  }
+});
+
+test('ripgrep ignores ambient configuration that could override search opt-ins', { skip: !hasRipgrep }, async () => {
+  const directory = join(root, 'config-precedence');
+  mkdirSync(join(directory, 'build'), { recursive: true });
+  writeFileSync(join(directory, 'visible.txt'), 'qa-needle\n');
+  writeFileSync(join(directory, '.hidden.txt'), 'qa-needle\n');
+  writeFileSync(join(directory, 'build', 'generated.txt'), 'qa-needle\n');
+  const config = join(root, 'ripgrep-test-config');
+  writeFileSync(config, '--hidden\n--no-ignore\n--follow\n--files-with-matches\n');
+  const previous = process.env.RIPGREP_CONFIG_PATH;
+  process.env.RIPGREP_CONFIG_PATH = config;
+  try {
+    const result = await invokeTool('start_search', { path: directory, pattern: 'qa-needle' });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }));
+    assert.match(output, /visible\.txt:1: ?qa-needle/);
+    assert.doesNotMatch(output, /hidden\.txt|generated\.txt/);
+  } finally {
+    if (previous === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+    else process.env.RIPGREP_CONFIG_PATH = previous;
+  }
+});
+
+test('relative path globs match the same files in both search engines', async () => {
+  const directory = join(root, 'relative-globs');
+  const files = ['src/a.js', 'src/sub/b.js', 'lib/c.js', 'src/a.txt', 'root.js'];
+  for (const name of files) {
+    const parts = name.split('/');
+    mkdirSync(join(directory, ...parts.slice(0, -1)), { recursive: true });
+    writeFileSync(join(directory, ...parts), 'qa-needle\n');
+  }
+  for (const [options, expected] of [
+    [{ pattern: 'qa-needle', filePattern: 'src/*.js' }, ['src/a.js']],
+    [{ pattern: 'qa-needle', filePattern: 'src/**/*.js' }, ['src/a.js', 'src/sub/b.js']],
+    [{ pattern: 'src/**/*.js', searchType: 'files' }, ['src/a.js', 'src/sub/b.js']],
+    [{ pattern: 'src/**/*.js', filePattern: '*.js', searchType: 'files' }, ['src/a.js', 'src/sub/b.js']],
+    [{ pattern: '*.js', filePattern: 'src/*.js', searchType: 'files' }, ['src/a.js']],
+    [{ pattern: 'SRC/**/*.JS', filePattern: '*.js', searchType: 'files', ignoreCase: true }, ['src/a.js', 'src/sub/b.js']],
+    [{ pattern: 'qa-needle', filePattern: './*.js' }, ['root.js']],
+    [{ pattern: './src/*.js', searchType: 'files' }, ['src/a.js']],
+    [{ pattern: './*.js', filePattern: '*.js', searchType: 'files' }, ['root.js']],
+  ]) {
+    const result = await invokeTool('start_search', { path: directory, ...options });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 })).replaceAll('\\', '/');
+    for (const name of files) assert.equal(output.includes('/relative-globs/' + name), expected.includes(name), JSON.stringify({ options, name, output }));
+  }
+});
+
 test('content search finds matches and skips node_modules', async () => {
   const result = await invokeTool('start_search', { path: join(root, 'project'), pattern: 'needle', searchType: 'content' });
   assert.equal(isError(result), false);

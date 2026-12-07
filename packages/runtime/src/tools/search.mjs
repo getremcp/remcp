@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { constants } from 'node:fs';
+import { constants, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { openDirectoryPath, openRegularFile } from './files.mjs';
@@ -15,7 +15,8 @@ import {
 import { clampInteger, displayPath, fail, globToRegExp, looksBinary, requireString, resolveSafePath, splitLines, text } from '../util.mjs';
 
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', '.cache', '__pycache__', '.venv', 'venv']);
-const SKIP_GLOBS = ['!**/node_modules/**', '!**/.git/**', '!**/.hg/**', '!**/.svn/**', '!**/dist/**', '!**/build/**', '!**/.cache/**', '!**/__pycache__/**', '!**/.venv/**', '!**/venv/**'];
+const SKIP_GLOBS = [...SKIP_DIRECTORIES].flatMap(name => [`!**/${name}/`, `!**/${name}/**`]);
+const HIDDEN_GLOBS = ['!**/.*', '!**/.*/**'];
 const MAX_FALLBACK_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_PATTERN_LENGTH = 400;
 
@@ -26,10 +27,19 @@ function ripgrep() {
   // ripgrep is installed, which is how CI covers both code paths.
   if (process.env.REMCP_RUNTIME_FORCE_FALLBACK === '1') return null;
   if (ripgrepPath !== undefined) return ripgrepPath;
-  try {
-    const result = spawnSync('rg', ['--version'], { encoding: 'utf8', windowsHide:true });
-    ripgrepPath = !result.error && result.status === 0 ? 'rg' : null;
-  } catch { ripgrepPath = null; }
+  // Resolve from the agent's absolute PATH entries before choosing a search
+  // cwd. Never let a searched directory select an executable named rg.
+  const executable = process.platform === 'win32' ? 'rg.exe' : 'rg';
+  ripgrepPath = null;
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const candidate = path.join(dir, executable);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      const result = spawnSync(candidate, ['--no-config', '--version'], { encoding: 'utf8', windowsHide:true, timeout: 5000 });
+      if (!result.error && result.status === 0) { ripgrepPath = candidate; break; }
+    } catch { /* try the next absolute PATH entry */ }
+  }
   return ripgrepPath;
 }
 
@@ -54,12 +64,27 @@ function splitGlobs(value) {
 // A file search pattern without any glob metacharacter means "files whose name contains
 // this text", which is how callers read `pattern: "auth"`.
 function fileNameGlob(pattern) {
-  return /[*?[\]{}]/.test(pattern) ? pattern : `*${pattern}*`;
+  return pattern.includes('/') || /[*?[\]{}]/.test(pattern) ? pattern : `*${pattern}*`;
+}
+
+function searchGlobMatcher(pattern, ignoreCase = false) {
+  const scoped = pattern.includes('/');
+  const glob = globToRegExp(pattern.replace(/^\.\//, ''));
+  const expression = ignoreCase ? new RegExp(glob.source, 'i') : glob;
+  return relative => expression.test(scoped ? relative : path.posix.basename(relative));
 }
 
 function fileNameMatcher(pattern, ignoreCase) {
-  const glob = globToRegExp(fileNameGlob(pattern));
-  return ignoreCase ? new RegExp(glob.source, 'i') : glob;
+  return searchGlobMatcher(fileNameGlob(pattern), ignoreCase);
+}
+
+function ripgrepGlob(pattern) {
+  // In ripgrep a leading slash anchors a glob to its working directory.
+  return pattern.startsWith('./') ? `/${pattern.slice(2)}` : pattern;
+}
+
+function searchRelativePath(value) {
+  return value.split(path.sep).join('/').replace(/^\.\//, '');
 }
 
 function matchLine(line, matcher, ignoreCase) {
@@ -82,6 +107,12 @@ function rememberSearchWarning(session, warning) {
 }
 
 function displayRipgrepLine(line, target) {
+  // Directory traversal runs relative to the already-open root. Keep the
+  // actual path and do not normalize the match text following its filename.
+  if (target.kind === 'directory' && (line.startsWith('./') || line.startsWith(`.${path.sep}`))) {
+    const prefix = target.displayPath.endsWith(path.sep) ? target.displayPath : `${target.displayPath}${path.sep}`;
+    return `${prefix}${line.slice(2)}`;
+  }
   if (line === target.anchor) return target.displayPath;
   if (line.startsWith(`${target.anchor}/`)) return `${target.displayPath}${line.slice(target.anchor.length)}`;
   // A directly searched Linux file is opened via a pinned fd, not its
@@ -101,7 +132,7 @@ function ripgrepTraversalWarnings(stderr, target) {
   for (const line of lines) {
     const match = line.match(/^rg: (.*): .* \(os error \d+\)$/);
     if (!match) return null;
-    const reported = path.resolve(match[1]);
+    const reported = path.resolve(root, match[1]);
     const relative = path.relative(root, reported);
     if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   }
@@ -192,15 +223,17 @@ async function walk(node, options, onFile, isRoot = true) {
 function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreCase, includeHidden, includeIgnored, contextLines, maxResults, patternIsLiteral }) {
   // Flags must come before the `--` separator: anything after it is treated as a path,
   // which silently turned `--hidden` into a search target.
-  const args = ['--no-heading', '--color', 'never'];
-  const searchTarget = target.anchor;
+  // Ignore ambient ripgrep configuration, including options that follow links.
+  const args = ['--no-config', '--no-follow', '--no-heading', '--color', 'never'];
+  const directorySearch = target.kind === 'directory';
+  const searchTarget = directorySearch ? '.' : target.anchor;
+  const cwd = directorySearch ? target.anchor : undefined;
   if (ignoreCase) args.push('--ignore-case');
   if (includeHidden) args.push('--hidden');
   // includeIgnored must override both our skip globs and ripgrep's own ignore files.
   if (includeIgnored) args.push('--no-ignore');
-  else for (const glob of SKIP_GLOBS) args.push('-g', glob);
   const fileGlobs = splitGlobs(filePattern);
-  for (const glob of fileGlobs) args.push('-g', glob);
+  if (directorySearch) for (const glob of fileGlobs) args.push('-g', ripgrepGlob(glob));
   const intersectName = searchType === 'files' && fileGlobs.length > 0
     ? fileNameMatcher(pattern, ignoreCase) : null;
   if (searchType === 'files') {
@@ -209,15 +242,21 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
     // search needs --iglob.
     // Multiple positive rg globs form a union, not an intersection. When
     // filePattern is present, apply the independent name filter to results.
-    if (!intersectName) args.push(ignoreCase ? '--iglob' : '-g', fileNameGlob(pattern));
+    if (!intersectName) args.push(ignoreCase ? '--iglob' : '-g', ripgrepGlob(fileNameGlob(pattern)));
+    // Last matching ripgrep glob wins. Explicit default exclusions must follow
+    // both caller-supplied filename filters and the generated name glob.
+    if (!includeIgnored) for (const glob of SKIP_GLOBS) args.push('-g', glob);
+    if (!includeHidden) for (const glob of HIDDEN_GLOBS) args.push('-g', glob);
     args.push('--', searchTarget);
   } else {
     args.push('--line-number', '--with-filename');
     if (patternIsLiteral) args.push('--fixed-strings');
     if (contextLines) args.push('-C', String(contextLines));
+    if (directorySearch && !includeIgnored) for (const glob of SKIP_GLOBS) args.push('-g', glob);
+    if (directorySearch && !includeHidden) for (const glob of HIDDEN_GLOBS) args.push('-g', glob);
     args.push('--', pattern, searchTarget);
   }
-  const child = spawn(ripgrep(), args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide:true });
+  const child = spawn(ripgrep(), args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide:true });
   session.cancel = () => child.kill('SIGTERM');
   let buffer = '', lineTruncated = false;
   let stderr = '';
@@ -233,7 +272,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
     }
     lineTruncated = false;
     if (!line.trim()) return;
-    if (intersectName && !intersectName.test(path.basename(line))) return;
+    if (intersectName && !intersectName(searchRelativePath(line))) return;
     collected += 1;
     if (!appendSearchResults(session, [displayRipgrepLine(line, target)]) || collected >= maxResults) {
       capped = true;
@@ -269,7 +308,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
     // ripgrep exits 2 both for fatal invocation errors and for partial traversal errors.
     // Descendant OS errors are recoverable: preserve readable matches and surface a warning.
     if (code === 2 && stderr.trim()) {
-      const warnings = ripgrepTraversalWarnings(stderr, searchTarget);
+      const warnings = ripgrepTraversalWarnings(stderr, target.anchor);
       if (!warnings) { finishSearchSession(session, 'failed', stderr.trim().split(/\r?\n/)[0]); return; }
       rememberSearchWarning(session, warnings.length === 1 ? warnings[0] : `${warnings[0]} (+${warnings.length - 1} more)`);
     }
@@ -278,7 +317,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
 }
 
 async function runFallback(session, { target, matcher, searchType, filePattern, ignoreCase, contextLines, maxResults, includeHidden, includeIgnored }) {
-  const fileGlobs = splitGlobs(filePattern).map(globToRegExp);
+  const fileGlobs = splitGlobs(filePattern).map(glob => searchGlobMatcher(glob));
   const nameGlob = searchType === 'files' ? fileNameMatcher(session.pattern, ignoreCase) : null;
   let collected = 0;
   await walk(target, {
@@ -288,10 +327,10 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
     onWarning: warning => rememberSearchWarning(session, warning),
   }, async file => {
     if (session.status !== 'running' || collected >= maxResults || session.resultBudgetReached) return;
-    if (fileGlobs.length && !fileGlobs.some(glob => glob.test(path.basename(file.displayPath)))) return;
+    const relative = searchRelativePath(target.kind === 'file' ? path.basename(file.displayPath) : path.relative(target.displayPath, file.displayPath));
+    if (fileGlobs.length && !fileGlobs.some(glob => glob(relative))) return;
     if (searchType === 'files') {
-      const base = path.basename(file.displayPath);
-      if (!nameGlob.test(base)) return;
+      if (!nameGlob(relative)) return;
       collected += 1;
       appendSearchResults(session, [displayPath(file.displayPath)]);
       return;
@@ -339,9 +378,9 @@ export async function startSearchTool(args) {
   // Explicit file operands bypass ripgrep globs. On Linux the operand is
   // also a pinned fd, not the original filename. Apply the same basename
   // filter as the fallback; filename-only searches need no external process.
-  const directFileGlobs = splitGlobs(filePattern).map(globToRegExp);
+  const directFileGlobs = splitGlobs(filePattern).map(glob => searchGlobMatcher(glob));
   const directFileExcluded = openedTarget.kind === 'file' && directFileGlobs.length > 0 &&
-    !directFileGlobs.some(glob => glob.test(path.basename(openedTarget.displayPath)));
+    !directFileGlobs.some(glob => glob(searchRelativePath(path.basename(openedTarget.displayPath))));
   if (directFileExcluded) finishSearchSession(session, 'completed');
   else if (ripgrep() && !(openedTarget.kind === 'file' && searchType === 'files')) runRipgrep(session, options);
   else void runFallback(session, options).catch(error => finishSearchSession(session, 'failed', error instanceof Error ? error.message : String(error)));
