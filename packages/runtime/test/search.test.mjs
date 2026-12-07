@@ -22,6 +22,61 @@ function sessionIdOf(result) {
   return match[1];
 }
 
+test('direct-file search returns the actual file path for matches and context, not a Linux fd anchor', async () => {
+  const file = join(root, 'project', 'direct-file.txt');
+  writeFileSync(file, 'before\nneedle.literal\nafter\n');
+  for (const options of [{ pattern: 'needle\\.literal' }, { pattern: 'needle.literal', literalSearch: true }]) {
+    const result = await invokeTool('start_search', { path: file, contextLines: 1, ...options });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }));
+    assert.match(output, /direct-file\.txt:2: ?needle\.literal/);
+    assert.match(output, /direct-file\.txt-1- ?before/);
+    assert.match(output, /direct-file\.txt-3- ?after/);
+    assert.doesNotMatch(output, /\/proc\/(?:self|\d+)\/fd\//);
+  }
+});
+
+test('direct-file search honors filename filters and case folding', async () => {
+  const file = join(root, 'project', 'Direct-Filter.txt');
+  writeFileSync(file, 'needle\n');
+  const cases = [
+    [{ pattern: 'needle', filePattern: '*.js' }, false],
+    [{ pattern: 'needle', filePattern: '*.js|*.txt' }, true],
+    [{ pattern: '*.js', searchType: 'files' }, false],
+    [{ pattern: 'direct-*.TXT', searchType: 'files', ignoreCase: true }, true],
+    [{ pattern: '*.txt', searchType: 'files', filePattern: '*.js' }, false],
+  ];
+  for (const [options, expected] of cases) {
+    const result = await invokeTool('start_search', { path: file, ...options });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }));
+    assert.equal(/Direct-Filter\.txt/.test(output), expected, JSON.stringify(options));
+  }
+});
+
+test('directory filename search intersects name and filePattern filters', async () => {
+  const directory = join(root, 'project');
+  for (const [pattern, filePattern, expected] of [
+    ['*.js', '*.md', []],
+    ['*.js', '*.js|*.md', ['alpha.js', 'beta.js']],
+    ['ALPHA.*', '*.js', ['alpha.js']],
+  ]) {
+    const result = await invokeTool('start_search', { path: directory, pattern, filePattern, searchType: 'files', ignoreCase: true });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }))));
+    const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 100 }));
+    for (const file of ['alpha.js', 'beta.js', 'README.md']) {
+      assert.equal(output.includes(file), expected.includes(file), JSON.stringify({ pattern, filePattern, file, output }));
+    }
+    assert.doesNotMatch(output, /skip-me/);
+  }
+});
+
 test('content search finds matches and skips node_modules', async () => {
   const result = await invokeTool('start_search', { path: join(root, 'project'), pattern: 'needle', searchType: 'content' });
   assert.equal(isError(result), false);

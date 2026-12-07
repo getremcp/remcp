@@ -1,10 +1,10 @@
 {
-  "version": "0.2.286",
-  "title": "Windows runtime diagnostics and native-helper initialization.",
+  "version": "0.2.287",
+  "title": "Stable direct-file search result paths on Linux.",
   "changes": [
-    "Initialize the WinForms native helper only for a matching native control; ordinary UI Automation writes no longer initialize an unused compiler.",
-    "Treat a compiler or policy refusal as a terminal error for that operation, without retrying a blocked helper or falling back to unverified input actions.",
-    "Keep antivirus protection enabled and require security review of missing runtime or failed handshake symptoms before an approved recovery. Source-only package integrity is not an antivirus verdict.",
-    "The original Kaspersky Premium incident remains open pending affected-version verification and vendor follow-up."
+    "Return the requested file path instead of an internal process file descriptor for direct ripgrep matches and context lines.",
+    "Keep descriptor-pinned reads, existing file access checks and command policy unchanged.",
+    "Honor filename filters for direct-file searches, intersect independent name and filePattern filters for directory searches, and match case-insensitive filename globs with or without ripgrep.",
+    "Add regression coverage for regex, literal, context and filtered searches, including the dependency-free scanner."
   ]
 }

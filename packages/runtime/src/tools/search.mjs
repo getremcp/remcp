@@ -57,6 +57,11 @@ function fileNameGlob(pattern) {
   return /[*?[\]{}]/.test(pattern) ? pattern : `*${pattern}*`;
 }
 
+function fileNameMatcher(pattern, ignoreCase) {
+  const glob = globToRegExp(fileNameGlob(pattern));
+  return ignoreCase ? new RegExp(glob.source, 'i') : glob;
+}
+
 function matchLine(line, matcher, ignoreCase) {
   if (matcher.literal) {
     return ignoreCase ? line.toLowerCase().includes(matcher.literal.toLowerCase()) : line.includes(matcher.literal);
@@ -79,6 +84,13 @@ function rememberSearchWarning(session, warning) {
 function displayRipgrepLine(line, target) {
   if (line === target.anchor) return target.displayPath;
   if (line.startsWith(`${target.anchor}/`)) return `${target.displayPath}${line.slice(target.anchor.length)}`;
+  // A directly searched Linux file is opened via a pinned fd, not its
+  // pathname. Ripgrep appends ':' for matches and '-' for context lines.
+  // Rewrite only that exact anchor prefix; never reopen the user's path.
+  if (target.kind === 'file' && (line.startsWith(`${target.anchor}:`) ||
+      line.startsWith(`${target.anchor}-`))) {
+    return `${target.displayPath}${line.slice(target.anchor.length)}`;
+  }
   return line;
 }
 
@@ -187,12 +199,17 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
   // includeIgnored must override both our skip globs and ripgrep's own ignore files.
   if (includeIgnored) args.push('--no-ignore');
   else for (const glob of SKIP_GLOBS) args.push('-g', glob);
-  for (const glob of splitGlobs(filePattern)) args.push('-g', glob);
+  const fileGlobs = splitGlobs(filePattern);
+  for (const glob of fileGlobs) args.push('-g', glob);
+  const intersectName = searchType === 'files' && fileGlobs.length > 0
+    ? fileNameMatcher(pattern, ignoreCase) : null;
   if (searchType === 'files') {
     args.push('--files');
     // Globs are case-sensitive even under --ignore-case, so a case-insensitive file
     // search needs --iglob.
-    args.push(ignoreCase ? '--iglob' : '-g', fileNameGlob(pattern));
+    // Multiple positive rg globs form a union, not an intersection. When
+    // filePattern is present, apply the independent name filter to results.
+    if (!intersectName) args.push(ignoreCase ? '--iglob' : '-g', fileNameGlob(pattern));
     args.push('--', searchTarget);
   } else {
     args.push('--line-number', '--with-filename');
@@ -216,6 +233,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
     }
     lineTruncated = false;
     if (!line.trim()) return;
+    if (intersectName && !intersectName.test(path.basename(line))) return;
     collected += 1;
     if (!appendSearchResults(session, [displayRipgrepLine(line, target)]) || collected >= maxResults) {
       capped = true;
@@ -261,8 +279,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
 
 async function runFallback(session, { target, matcher, searchType, filePattern, ignoreCase, contextLines, maxResults, includeHidden, includeIgnored }) {
   const fileGlobs = splitGlobs(filePattern).map(globToRegExp);
-  const nameGlob = searchType === 'files' ? globToRegExp(fileNameGlob(session.pattern)) : null;
-  const nameLiteral = searchType === 'files' && !/[*?[\]{}]/.test(session.pattern) ? session.pattern : null;
+  const nameGlob = searchType === 'files' ? fileNameMatcher(session.pattern, ignoreCase) : null;
   let collected = 0;
   await walk(target, {
     includeHidden,
@@ -274,8 +291,7 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
     if (fileGlobs.length && !fileGlobs.some(glob => glob.test(path.basename(file.displayPath)))) return;
     if (searchType === 'files') {
       const base = path.basename(file.displayPath);
-      const matches = (nameGlob && nameGlob.test(base)) || (nameLiteral && (ignoreCase ? base.toLowerCase().includes(nameLiteral.toLowerCase()) : base.includes(nameLiteral)));
-      if (!matches) return;
+      if (!nameGlob.test(base)) return;
       collected += 1;
       appendSearchResults(session, [displayPath(file.displayPath)]);
       return;
@@ -320,7 +336,14 @@ export async function startSearchTool(args) {
   countEvent('searchesStarted');
   recordEvent('session_started', { sessionKind: 'search', success: true });
   const options = { target: openedTarget, pattern, searchType, filePattern, ignoreCase, includeHidden, includeIgnored, contextLines, maxResults, matcher, patternIsLiteral: matcher.patternIsLiteral === true };
-  if (ripgrep()) runRipgrep(session, options);
+  // Explicit file operands bypass ripgrep globs. On Linux the operand is
+  // also a pinned fd, not the original filename. Apply the same basename
+  // filter as the fallback; filename-only searches need no external process.
+  const directFileGlobs = splitGlobs(filePattern).map(globToRegExp);
+  const directFileExcluded = openedTarget.kind === 'file' && directFileGlobs.length > 0 &&
+    !directFileGlobs.some(glob => glob.test(path.basename(openedTarget.displayPath)));
+  if (directFileExcluded) finishSearchSession(session, 'completed');
+  else if (ripgrep() && !(openedTarget.kind === 'file' && searchType === 'files')) runRipgrep(session, options);
   else void runFallback(session, options).catch(error => finishSearchSession(session, 'failed', error instanceof Error ? error.message : String(error)));
   await waitForSearchResults(session, 1, 800);
   const initial = session.results.slice(0, 50);

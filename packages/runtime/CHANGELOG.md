@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.287 — 2026-12-07
+
+**Stable direct-file search result paths on Linux.**
+
+- Return the requested file path instead of an internal process file descriptor for direct ripgrep matches and context lines.
+- Keep descriptor-pinned reads, existing file access checks and command policy unchanged.
+- Honor filename filters for direct-file searches, intersect independent name and filePattern filters for directory searches, and match case-insensitive filename globs with or without ripgrep.
+- Add regression coverage for regex, literal, context and filtered searches, including the dependency-free scanner.
+
 ## 0.2.286 — 2026-12-06
 
 **Windows runtime diagnostics and native-helper initialization.**
