@@ -284,9 +284,17 @@ test('cursor-consuming output tools do not advertise idempotent retries', async 
   assert.doesNotMatch(retry, /cursor-marker/, 'the same arguments cannot replay consumed output');
 });
 
-test('interact_with_process sends input and list_sessions reports the session', async () => {
-  const started = await invokeTool('start_process', { command: portableCommand('node -e "process.stdin.on(\'data\', d => process.stdout.write(\'echo:\' + d.toString()))"', "process.stdin.on('data',d=>process.stdout.write('echo:'+d.toString()))"), timeout_ms: 300 });
+test('interact_with_process sends input and list_sessions reports the session', async t => {
+  const started = await invokeTool('start_process', { command: portableCommand('node -e "process.stdout.write(\'INTERACT_READY\\n\'); process.stdin.on(\'data\', d => process.stdout.write(\'echo:\' + d.toString()))"', "process.stdout.write('INTERACT_READY\\n');process.stdin.on('data',d=>process.stdout.write('echo:'+d.toString()))"), timeout_ms: 300 });
   const pid = pidOf(started);
+  // A failed assertion must not leave the interactive fixture holding the
+  // test runner open. Register cleanup before waiting for readiness.
+  t.after(async () => {
+    assert.equal(isError(await invokeTool('force_terminate', { pid })), false);
+  });
+  const ready = await invokeTool('wait_for_process_output', { pid, pattern: 'INTERACT_READY', timeout_ms: 8000 });
+  assert.equal(isError(ready), false);
+  assert.match(body(ready), /INTERACT_READY/);
   const responseResult = await invokeTool('interact_with_process', { pid, input: 'ping', timeout_ms: 2000 });
   const response = body(responseResult);
   assert.match(response, /echo:ping/);
@@ -295,7 +303,6 @@ test('interact_with_process sends input and list_sessions reports the session', 
   const sessionsResult = await invokeTool('list_sessions', {});
   assert.match(body(sessionsResult), new RegExp(`pid ${pid}`));
   assert.equal(sessionsResult.structuredContent?.sessions?.some(session => session.pid === pid), true);
-  assert.equal(isError(await invokeTool('force_terminate', { pid })), false);
 });
 
 test('unknown pids are rejected instead of starting new work', async () => {

@@ -1,11 +1,10 @@
 {
-  "version": "0.2.288",
-  "title": "Consistent hidden and ignored-directory search filters.",
+  "version": "0.2.289",
+  "title": "Preserve complete search matches when context and pagination are requested.",
   "changes": [
-    "Keep generated and dependency directories excluded even when positive filename globs are supplied.",
-    "Keep hidden descendants excluded unless explicitly enabled, while allowing explicitly selected roots and ordinary files named build.",
-    "Traverse from the opened root, preserve returned paths and avoid ambient ripgrep configuration or executable resolution from the searched directory.",
-    "Match relative filename and content-filter globs consistently across both engines, including root-anchored and recursive paths.",
-    "Add regression coverage for all combinations of hidden and ignored opt-ins and both search engines."
+    "Count actual content matches rather than context rows or separator lines toward maxResults and page offsets.",
+    "Keep before/after context together with each match, including overlapping matches and file boundaries.",
+    "Parse NUL-delimited ripgrep paths safely, retain descriptor-pinned paths, bound streamed lines and omit binary-only diagnostics.",
+    "Add four regression tests covering caps, pagination, overlapping context, complex filenames, large files and binary diagnostics."
   ]
 }

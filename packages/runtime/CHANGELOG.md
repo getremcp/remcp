@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.289 — 2026-12-07
+
+**Preserve complete search matches when context and pagination are requested.**
+
+- Count actual content matches rather than context rows or separator lines toward maxResults and page offsets.
+- Keep before/after context together with each match, including overlapping matches and file boundaries.
+- Parse NUL-delimited ripgrep paths safely, retain descriptor-pinned paths, bound streamed lines and omit binary-only diagnostics.
+- Add four regression tests covering caps, pagination, overlapping context, complex filenames, large files and binary diagnostics.
+
 ## 0.2.288 — 2026-12-07
 
 **Consistent hidden and ignored-directory search filters.**

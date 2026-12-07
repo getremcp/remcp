@@ -38,6 +38,98 @@ test('direct-file search returns the actual file path for matches and context, n
   }
 });
 
+test('context rows do not consume match limits or pagination slots', async () => {
+  const directory = join(root, 'context-pages');
+  mkdirSync(directory, { recursive: true });
+  const file = join(directory, process.platform === 'win32' ? 'name-1-with_2.txt' : 'name-1-with:2.txt');
+  writeFileSync(file, 'before\nneedle one\nnear\nneedle two\nend\ngap\nfar\nneedle three\nafter\n');
+  const search = async (target, maxResults) => {
+    const result = await invokeTool('start_search', { path: target, pattern: 'needle', contextLines: 1, maxResults });
+    assert.equal(isError(result), false);
+    const id = sessionIdOf(result);
+    await waitFor(async () => /status: (completed|capped)/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }))));
+    return async (offset, length = 1) => body(await invokeTool('get_more_search_results', { sessionId: id, offset, length }));
+  };
+  for (const target of [file, directory]) {
+    const limited = await search(target, 1);
+    const first = await limited(0);
+    assert.match(first, /status: capped.*results 0-1 of 1/);
+    assert.match(first, /:2: ?needle one/);
+    assert.match(first, /-1- ?before/);
+    assert.match(first, /-3- ?near/);
+    assert.doesNotMatch(first, /:4: ?needle two/);
+    const all = await search(target, 10);
+    for (const [offset, line, match, previous, next] of [[0, 2, 'one', 'before', 'near'], [1, 4, 'two', 'near', 'end'], [2, 8, 'three', 'far', 'after']]) {
+      const page = await all(offset);
+      assert.match(page, new RegExp('results ' + offset + '-' + (offset + 1) + ' of 3'));
+      assert.match(page, new RegExp(':' + line + ': ?needle ' + match));
+      assert.match(page, new RegExp('-' + (line - 1) + '- ?' + previous));
+      assert.match(page, new RegExp('-' + (line + 1) + '- ?' + next));
+      assert.equal((page.match(/:\d+: ?needle /g) || []).length, 1);
+      assert.doesNotMatch(page, /\/proc\/(?:self|\d+)\/fd\//);
+    }
+  }
+});
+
+test('overlapping context includes adjacent matches without crossing file boundaries', async () => {
+  const directory = join(root, 'context-overlap');
+  mkdirSync(directory, { recursive: true });
+  const firstName = process.platform === 'win32' ? 'first-1.txt' : 'first\npart:1.txt';
+  writeFileSync(join(directory, firstName), 'prefix-a\r\nneedle A\r\nneedle B\r\nend-a');
+  writeFileSync(join(directory, 'second-2.txt'), 'needle C\nsuffix-c');
+  const result = await invokeTool('start_search', { path: directory, pattern: 'needle', contextLines: 2, maxResults: 10 });
+  assert.equal(isError(result), false);
+  const id = sessionIdOf(result);
+  await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }))));
+  const pages = [];
+  for (let offset = 0; offset < 3; offset += 1) {
+    const page = body(await invokeTool('get_more_search_results', { sessionId: id, offset, length: 1 }));
+    assert.match(page, /of 3/);
+    pages.push(page);
+  }
+  const a = pages.find(page => /:2: ?needle A/.test(page));
+  const b = pages.find(page => /:3: ?needle B/.test(page));
+  const c = pages.find(page => /:1: ?needle C/.test(page));
+  assert.ok(a && b && c, pages.join('\n'));
+  assert.ok(a.includes(firstName) && b.includes(firstName));
+  assert.match(a, /-3- ?needle B/);
+  assert.match(b, /-2- ?needle A/);
+  assert.match(a, /-1- ?prefix-a/);
+  assert.match(b, /-4- ?end-a/);
+  assert.doesNotMatch(a + b, /suffix-c|second-2\.txt/);
+  assert.match(c, /-2- ?suffix-c/);
+  assert.doesNotMatch(c, /prefix-a|end-a/);
+});
+
+test('context search streams large files and bounds individual ripgrep lines', { skip: !hasRipgrep || process.env.REMCP_RUNTIME_FORCE_FALLBACK === '1' }, async () => {
+  const file = join(root, 'project', 'large-context.txt');
+  writeFileSync(file, 'filler\n'.repeat(320_000) + 'before\nneedle ' + 'x'.repeat(70 * 1024) + '\nafter\n');
+  const result = await invokeTool('start_search', { path: file, pattern: 'needle', contextLines: 1, maxResults: 1 });
+  assert.equal(isError(result), false);
+  const id = sessionIdOf(result);
+  await waitFor(async () => /status: capped/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 1 }))));
+  const { getSearchSession } = await import('../src/sessions.mjs');
+  const session = getSearchSession(id);
+  assert.equal(session.results.length, 1);
+  assert.match(session.results[0], /:320002: needle /);
+  assert.match(session.results[0], /-320001- before/);
+  assert.match(session.results[0], /-320003- after/);
+  assert.match(session.results[0], /\[search line truncated\]/);
+  assert.match(session.warning, /Long search lines were truncated/);
+  assert.ok(session.results[0].length < 70 * 1024);
+});
+
+test('context search does not turn a binary-file diagnostic into a content match', async () => {
+  const file = join(root, 'project', 'binary-context.txt');
+  writeFileSync(file, Buffer.from('needle\n\0binary\n'));
+  const result = await invokeTool('start_search', { path: file, pattern: 'needle', contextLines: 1 });
+  assert.equal(isError(result), false);
+  const id = sessionIdOf(result);
+  await waitFor(async () => /status: completed/.test(body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }))));
+  const output = body(await invokeTool('get_more_search_results', { sessionId: id, offset: 0, length: 10 }));
+  assert.match(output, /status: completed.*results 0-0 of 0/);
+});
+
 test('direct-file search honors filename filters and case folding', async () => {
   const file = join(root, 'project', 'Direct-Filter.txt');
   writeFileSync(file, 'needle\n');

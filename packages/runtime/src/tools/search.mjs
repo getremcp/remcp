@@ -2,6 +2,7 @@ import path from 'node:path';
 import { constants, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
+import { createRipgrepContextCollector, formatContentResult } from './search-context.mjs';
 import { openDirectoryPath, openRegularFile } from './files.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
 import {
@@ -93,12 +94,6 @@ function matchLine(line, matcher, ignoreCase) {
   }
   matcher.regex.lastIndex = 0;
   return matcher.regex.test(line);
-}
-
-function formatContentResult(file, lineNumber, line, contextLines) {
-  const rows = [`${displayPath(file)}:${lineNumber}: ${line}`];
-  for (const entry of contextLines) rows.push(`${displayPath(file)}-${entry.number}- ${entry.text}`);
-  return rows.join('\n');
 }
 
 function rememberSearchWarning(session, warning) {
@@ -226,6 +221,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
   // Ignore ambient ripgrep configuration, including options that follow links.
   const args = ['--no-config', '--no-follow', '--no-heading', '--color', 'never'];
   const directorySearch = target.kind === 'directory';
+  const groupedContext = searchType === 'content' && contextLines > 0;
   const searchTarget = directorySearch ? '.' : target.anchor;
   const cwd = directorySearch ? target.anchor : undefined;
   if (ignoreCase) args.push('--ignore-case');
@@ -251,7 +247,9 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
   } else {
     args.push('--line-number', '--with-filename');
     if (patternIsLiteral) args.push('--fixed-strings');
-    if (contextLines) args.push('-C', String(contextLines));
+    // NUL delimits the filename unambiguously, even when it contains colons,
+    // hyphens or newlines. Remove synthetic separators between context groups.
+    if (groupedContext) args.push('--null', '--no-context-separator', '-C', String(contextLines));
     if (directorySearch && !includeIgnored) for (const glob of SKIP_GLOBS) args.push('-g', glob);
     if (directorySearch && !includeHidden) for (const glob of HIDDEN_GLOBS) args.push('-g', glob);
     args.push('--', pattern, searchTarget);
@@ -259,10 +257,26 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
   const child = spawn(ripgrep(), args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide:true });
   session.cancel = () => child.kill('SIGTERM');
   let buffer = '', lineTruncated = false;
+  let contextPath = null, parseError = null;
   let stderr = '';
   let collected = 0;
   let capped = false;
   const maxLineChars = 64 * 1024;
+  const append = result => {
+    collected += 1;
+    if (!appendSearchResults(session, [result]) || collected >= maxResults) {
+      capped = true;
+      child.kill('SIGTERM');
+    }
+  };
+  const stopped = () => capped || parseError !== null || session.status !== 'running';
+  const context = groupedContext
+    ? createRipgrepContextCollector(file => displayRipgrepLine(file, target), contextLines, maxResults, append, () => collected, stopped)
+    : null;
+  const invalidContext = () => {
+    parseError = 'Malformed ripgrep context output; search results may be incomplete.';
+    child.kill('SIGTERM');
+  };
   const emitLine = () => {
     const line = lineTruncated ? buffer + ' … [search line truncated]' : buffer;
     buffer = '';
@@ -271,20 +285,29 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
       if (!session.warning?.includes(warning)) session.warning = session.warning ? session.warning + '; ' + warning : warning;
     }
     lineTruncated = false;
+    if (context) {
+      const file = contextPath;
+      contextPath = null;
+      const row = /^(\d+)([:-])([\s\S]*)$/.exec(line);
+      if (!file || !row) { invalidContext(); return; }
+      try {
+        context.push(file, Number(row[1]), row[2] === ':', row[3].replace(/\r$/, ''));
+      } catch {
+        invalidContext();
+      }
+      return;
+    }
     if (!line.trim()) return;
     if (intersectName && !intersectName(searchRelativePath(line))) return;
-    collected += 1;
-    if (!appendSearchResults(session, [displayRipgrepLine(line, target)]) || collected >= maxResults) {
-      capped = true;
-      child.kill('SIGTERM');
-    }
+    append(displayRipgrepLine(line, target));
   };
   child.stdout.setEncoding('utf8').on('data', chunk => {
-    if (capped || session.status !== 'running') return;
+    if (stopped()) return;
     let start = 0;
-    while (start < chunk.length && !capped) {
-      const newline = chunk.indexOf('\n', start);
-      const end = newline < 0 ? chunk.length : newline;
+    while (start < chunk.length && !stopped()) {
+      const readingPath = context && contextPath === null;
+      const delimiter = chunk.indexOf(readingPath ? '\0' : '\n', start);
+      const end = delimiter < 0 ? chunk.length : delimiter;
       if (!lineTruncated) {
         const room = maxLineChars - buffer.length;
         let take = Math.min(end - start, room);
@@ -295,16 +318,37 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
         }
         buffer += chunk.slice(start, start + take);
       }
-      if (newline < 0) break;
-      emitLine();
-      start = newline + 1;
+      if (delimiter < 0) break;
+      if (readingPath) {
+        if (!buffer || lineTruncated) { invalidContext(); break; }
+        contextPath = buffer;
+        buffer = '';
+      } else {
+        emitLine();
+      }
+      start = delimiter + 1;
     }
   });
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-2000); });
   child.on('error', error => finishSearchSession(session, 'failed', error.message));
   child.on('close', code => {
     if (session.status !== 'running') return;
-    if (!capped && (buffer || lineTruncated)) emitLine();
+    if (!stopped() && (buffer || lineTruncated || contextPath !== null)) {
+      if (context && contextPath === null) {
+        // Explicit binary operands can produce an unframed diagnostic rather
+        // than line matches. Do not count it as a content result.
+        if (target.kind === 'file' && !lineTruncated &&
+            buffer.startsWith(target.anchor + ': binary file matches (')) {
+          rememberSearchWarning(session, 'Binary file match omitted; use a text file for context search.');
+        } else {
+          invalidContext();
+        }
+      } else {
+        emitLine();
+      }
+    }
+    if (parseError) { finishSearchSession(session, 'failed', parseError); return; }
+    if (context && !capped) context.finish();
     // ripgrep exits 2 both for fatal invocation errors and for partial traversal errors.
     // Descendant OS errors are recoverable: preserve readable matches and surface a warning.
     if (code === 2 && stderr.trim()) {
