@@ -36,10 +36,20 @@ def _packed_rgb(raw, width, height):
 
 class GstFrameBridge:
     def __init__(self, *, test_pattern=False, fd=None, node_id=None, serial=None,
-                 video_profile="balanced"):
+                 video_profile="balanced", capture_size=None):
         if type(video_profile) is not str or video_profile not in VIDEO_PROFILES:
             raise ValueError("Unsupported bounded capture video profile")
-        self.width, self.height, self.fps = VIDEO_PROFILES[video_profile]
+        profile_width, profile_height, self.fps = VIDEO_PROFILES[video_profile]
+        if capture_size is None:
+            self.width, self.height = profile_width, profile_height
+        else:
+            if (type(capture_size) is not tuple or len(capture_size) != 2
+                    or any(type(value) is not int for value in capture_size)
+                    or not 2 <= capture_size[0] <= profile_width
+                    or not 2 <= capture_size[1] <= profile_height
+                    or capture_size[0] % 2 or capture_size[1] % 2):
+                raise ValueError("Invalid bounded capture size")
+            self.width, self.height = capture_size
         self.frame_bytes = self.width * self.height * 3
         if test_pattern:
             if fd is not None or node_id is not None or serial is not None:

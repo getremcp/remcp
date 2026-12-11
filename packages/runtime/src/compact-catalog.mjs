@@ -26,7 +26,7 @@ export const compactRuntimeGroups = Object.freeze({
   manage_system: Object.freeze([
     'get_system_info','list_processes','kill_process','get_runtime_info','get_runtime_stats','set_config_value',
     'service','event_log','network','installed_apps','environment','audio','power_action',
-    ...toolDefinitions.filter(tool=>['inspect_update_availability','inspect_maintenance_logs'].includes(tool.name)).map(tool=>tool.name),
+    ...toolDefinitions.filter(tool=>['inspect_update_availability','inspect_software_updates','inspect_maintenance_logs'].includes(tool.name)).map(tool=>tool.name),
   ]),
   manage_documents: Object.freeze(['read_document','edit_spreadsheet','edit_document','pdf_action']),
 });

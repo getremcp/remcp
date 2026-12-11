@@ -10,7 +10,7 @@ import time
 
 from aiortc import VideoStreamTrack
 import av
-from video_profiles import CaptureClock
+from video_profiles import CaptureClock, pace_frame
 
 
 def x11_owner_display(env=None, uid=None):
@@ -49,11 +49,11 @@ def bounded_primary_monitor(monitor):
 
 
 class X11VideoTrack(VideoStreamTrack):
-    """Bounded 1–30 fps; one native connection owned by one capture thread."""
+    """Bounded 1–30 or 60 fps; one native connection owned by one capture thread."""
 
     def __init__(self, *, display=None, factory=None, fps=15, cursor_embedded=True):
         super().__init__()
-        if type(fps) is not int or not 1 <= fps <= 30:
+        if type(fps) is not int or not (1 <= fps <= 30 or fps == 60):
             raise ValueError("invalid_capture_frame_rate")
         self.fps = fps
         self.display = display or x11_owner_display()
@@ -62,7 +62,7 @@ class X11VideoTrack(VideoStreamTrack):
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remcp-x11")
         self.capture = None
         self.region = None
-        self.deadline = 0
+        self.last_frame = None
         self.clock = CaptureClock()
         self.closed = False
         try:
@@ -104,8 +104,7 @@ class X11VideoTrack(VideoStreamTrack):
     async def recv(self):
         if self.closed:
             raise RuntimeError("x11_capture_stopped")
-        await asyncio.sleep(max(0, self.deadline - time.monotonic()))
-        self.deadline = time.monotonic() + 1 / self.fps
+        self.last_frame = await pace_frame(self.last_frame, self.fps, time.monotonic)
         frame = await asyncio.get_running_loop().run_in_executor(self.pool, self._grab)
         if self.closed:
             raise RuntimeError("x11_capture_stopped")

@@ -20,7 +20,7 @@ import stat
 import sys
 import time
 from native_platform_capture import NativeDesktopCapture, native_source_allowed
-from video_profiles import configure_video_bitrate, video_profile
+from video_profiles import VIDEO_PROFILES, bounded_capture_size, configure_video_bitrate, video_profile
 from windows_parent_watch import guard_agent_process
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from session_lease import ViewerLease, NEGOTIATION_SECONDS, NativeStopFence
@@ -196,7 +196,7 @@ def exclusive_native_worker(runtime_dir=None):
 
 class ScreenWorker:
     def __init__(self, source, video_profile="balanced"):
-        if video_profile not in ("economy", "balanced", "smooth", "sharp"):
+        if type(video_profile) is not str or video_profile not in VIDEO_PROFILES:
             raise ValueError("Unsupported bounded capture video profile")
         self.source = source
         self.video_profile = video_profile
@@ -349,6 +349,7 @@ class ScreenWorker:
                 track = self.native_capture.track
             else:
                 from gst_frames import GstFrameBridge, GstVideoTrack
+                capture_size = bounded_capture_size(self.video_profile, sdp)
                 if self.source == "portal":
                     from portal_capture import ScreenCastGrant
                     from portal_token_store import PortalTokenStore
@@ -377,14 +378,14 @@ class ScreenWorker:
                     if self.lease is not lease or not self.current(sid):
                         raise ValueError("session_cancelled")
                     self.bridge = GstFrameBridge(fd=fd,node_id=node_id,serial=serial,
-                                                 video_profile=self.video_profile)
+                                                 video_profile=self.video_profile,capture_size=capture_size)
                     self.watch_task = asyncio.create_task(self.monitor_grant(sid,grant))
                 else:
-                    self.bridge = GstFrameBridge(test_pattern=True,
-                                                 video_profile=self.video_profile)
+                    self.bridge = GstFrameBridge(test_pattern=True,video_profile=self.video_profile,
+                                                 capture_size=capture_size)
                 self.bridge.start()
                 track = GstVideoTrack(self.bridge)
-            configure_video_bitrate(self.video_profile)
+            configure_video_bitrate(self.video_profile, getattr(track, "qos", None))
             sender = pc.addTrack(track)
             if hasattr(track, "qos"): track.qos.sender = sender
             description = await pc.createAnswer()
@@ -475,7 +476,7 @@ async def main():
     parser.add_argument("--source",choices=["synthetic","gst-test","portal",
                                           "avfoundation","gdigrab","x11"],
                         default=default_source)
-    parser.add_argument("--video-profile",choices=["economy","balanced","smooth","sharp"],
+    parser.add_argument("--video-profile",choices=tuple(VIDEO_PROFILES),
                         default="balanced",help="Bounded resolution/frame-rate profile")
     args=parser.parse_args()
     if args.source in ("synthetic","gst-test"):

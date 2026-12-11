@@ -282,7 +282,7 @@ export function createDesktopWebRtcBridge({
     if(!stopRequest&&!child&&!pendingExit&&!control.pending)inputStopping=false;
     if(current!==null||child||pendingExit||control.pending||inputStopping||stopRequest)
       throw new Error('Another WebRTC session is active');
-    if(video_profile!==undefined&&!['economy','balanced','smooth','sharp'].includes(video_profile))
+    if(video_profile!==undefined&&!['economy','balanced','smooth','motion','sharp'].includes(video_profile))
       throw new Error('Invalid bounded video profile');
     if(typeof input_control!=='boolean')throw new Error('Invalid input consent');
     if(extra.nativeControlPeer!==undefined&&(typeof extra.nativeControlPeer!=='string'||!/^[a-f0-9]{64}$/.test(extra.nativeControlPeer)))

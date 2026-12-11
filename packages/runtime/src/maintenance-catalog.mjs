@@ -4,6 +4,7 @@ import {runtimeConfig} from './config.mjs';
 import {structured} from './util.mjs';
 import {maintenanceRoots,maintenanceScanAvailable,scanMaintenanceRoot} from './tools/maintenance-scan.mjs';
 import {aptUpdatesAvailable,readAptUpdates} from './tools/maintenance-updates.mjs';
+import {softwareUpdateAvailable,inspectSoftwareUpdates} from './tools/software-update-providers.mjs';
 import {maintenanceLogsAvailable,readMaintenanceLogs} from './tools/maintenance-logs.mjs';
 const roots=maintenanceRoots();
 const scanConfig={localRoots:roots,allowedRoots:runtimeConfig.allowedRoots,unrestricted:runtimeConfig.unrestricted};
@@ -26,6 +27,17 @@ if(aptUpdatesAvailable())definitions.push({
  handler:async(args,extra)=>{
   if(!args||Object.keys(args).length)throw Error('invalid_update_inventory_request');
   return structured(await readAptUpdates({signal:extra?.signal}));
+ },
+});
+if(softwareUpdateAvailable())definitions.push({
+ name:'inspect_software_updates',title:'Inspect software updates and vendor advisories',
+ description:'Opt-in read-only availability checks using the configured platform provider. May query vendor metadata. Does not install updates, change settings, or reboot. Coverage varies by platform and missing providers return an error.',
+ inputSchema:{type:'object',properties:{category:{type:'string',enum:['apps','os','drivers','security']}},required:['category'],additionalProperties:false},
+ annotations:{...readOnly,openWorldHint:true},
+ outputSchema:{type:'object',additionalProperties:true},
+ handler:async(args,extra)=>{
+  if(!args||Object.keys(args).length!==1||!Object.hasOwn(args,'category'))throw Error('invalid_update_inventory_request');
+  return structured(await inspectSoftwareUpdates(args.category,{signal:extra?.signal}));
  },
 });
 if(maintenanceLogsAvailable())definitions.push({

@@ -26,3 +26,14 @@ test('missing desktop never admits lifecycle tools without an owned active sessi
   assert.equal(bridge.hasSession,false);
   await bridge.shutdown();
 });
+
+test('encrypted clients can discover motion without granting input or accepting arbitrary profiles',async()=>{
+  const tools=await advertisedExtendedTools({webrtc_pilot:true,desktop_session:true});
+  const schema=tools.find(t=>t.name==='desktop_webrtc_offer')?.inputSchema;
+  assert.ok(schema?.properties.video_profile.enum.includes('motion'));
+  const bridge=createDesktopWebRtcBridge({workerAvailable:()=>false});
+  const offer={session_id:crypto.randomUUID(),mode:'view',sdp:'x'.repeat(150)};
+  await assert.rejects(bridge.offer({...offer,video_profile:'motion120'}),/Invalid bounded video profile/);
+  await assert.rejects(bridge.offer({...offer,video_profile:'motion',input_control:'yes'}),/Invalid input consent/);
+  assert.equal(bridge.hasSession,false);
+});

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.292 — 2026-12-11
+
+**Smoother remote desktop video and recovery after connection loss.**
+
+- Add the Motion profile to the optional desktop media worker. It targets up to 60 fps at 720p with VP8 or 480p with H.264. Actual frame rate depends on capture speed, CPU and network conditions.
+- Correct timer drift and skip missed frame deadlines. Keep adaptive quality, explicit local consent and session-bound input.
+
 ## 0.2.291 — 2026-12-07
 
 **Owner-approved isolated Linux encrypted file browsing (read-only).**

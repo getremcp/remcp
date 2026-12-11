@@ -1,8 +1,11 @@
 """Finite screen encoding budgets shared by all native capture backends."""
+import re
+
 VIDEO_PROFILES = {
     "economy": (854, 480, 24),
     "balanced": (1280, 720, 15),
     "smooth": (1280, 720, 30),
+    "motion": (1280, 720, 60),
     "sharp": (1920, 1080, 24),
 }
 
@@ -12,17 +15,50 @@ def video_profile(name):
         raise ValueError("Unsupported bounded capture video profile")
     return VIDEO_PROFILES[name]
 
+
+VIDEO_RTPMAP = re.compile(r"a=rtpmap:(\d+) ([A-Za-z0-9-]+)/\d+\Z")
+H264_MOTION_BOUNDS = (852, 480)
+
+
+def bounded_capture_size(profile, sdp):
+    """Scale motion capture once, and only when H.264 is the sole codec.
+
+    Chrome's H.264 Baseline level 3.1 budget cannot carry 720p at 60 Hz, so
+    the encoder already caps motion H.264 to 480p. Downscaling in GStreamer
+    before the Python RGB copy avoids scaling and converting every 720p
+    frame twice. Mixed or unknown codec offers keep the full profile size so
+    VP8/VP9/AV1 and encode-selection behavior are unchanged.
+    """
+    video_profile(profile)
+    if profile != "motion" or type(sdp) is not str:
+        return None
+    lines = sdp.replace("\r\n", "\n").split("\n")
+    media = next((line.split() for line in lines if line.startswith("m=video ")), None)
+    if media is None or len(media) < 4:
+        return None
+    mapping = {}
+    for line in lines:
+        match = VIDEO_RTPMAP.fullmatch(line)
+        if match:
+            mapping[match.group(1)] = match.group(2).upper()
+    payloads = media[3:]
+    if not payloads or any(payload not in mapping for payload in payloads):
+        return None
+    return H264_MOTION_BOUNDS if {mapping[p] for p in payloads} == {"H264"} else None
+
+
 # Per-process encoder budgets for pinned aiortc 1.15.0. REMB still adjusts
 # target_bitrate inside these finite limits; this is not a fixed-rate stream.
 VIDEO_BITRATE_BUDGETS = {
     "economy": (600_000, 1_200_000),
     "balanced": (900_000, 2_000_000),
     "smooth": (1_200_000, 3_000_000),
+    "motion": (2_000_000, 5_000_000),
     "sharp": (1_600_000, 4_000_000),
 }
 
 
-def install_screen_h264_encoder():
+def install_screen_h264_encoder(motion=False, qos=None):
     """Attach the normalized SDR colour metadata to H.264 VUI.
 
     aiortc 1.15 creates a libx264 context without copying these properties.
@@ -35,7 +71,20 @@ def install_screen_h264_encoder():
     from aiortc.codecs import h264
 
     class ScreenH264Encoder(h264.H264Encoder):
+        def __init__(self):
+            super().__init__()
+            # Only the selected codec is instantiated. Cap the next source
+            # conversion itself to avoid scaling RGB to 720p and then 480p.
+            # The first frame can already have been read before negotiation.
+            if motion and qos is not None:
+                qos.width = min(qos.width, 854)
+                qos.height = min(qos.height, 480)
+
         def _encode_frame(self, frame, force_keyframe):
+            # The negotiated Baseline level 3.1 allows 108000 macroblocks/s.
+            # 854x480 at 60 Hz fits (54*30*60). VP8 retains the 720p budget.
+            if motion and (frame.width > 854 or frame.height > 480):
+                frame = prepare_screen_frame(frame, 854, 480)
             # Preserve the existing encoder reconfiguration threshold, and
             # recreate its SPS if the actual frame colour metadata changes.
             color = (frame.colorspace, frame.color_range,
@@ -53,9 +102,13 @@ def install_screen_h264_encoder():
                 context.width, context.height = frame.width, frame.height
                 context.bit_rate = self.target_bitrate
                 context.pix_fmt = "yuv420p"
-                context.framerate = Fraction(h264.MAX_FRAME_RATE, 1)
-                context.time_base = Fraction(1, h264.MAX_FRAME_RATE)
-                context.options = {"level": "31", "tune": "zerolatency"}
+                context.framerate = Fraction(60 if motion else h264.MAX_FRAME_RATE, 1)
+                # Keep the actual capture timestamps for irregular arrivals.
+                context.time_base = Fraction(1, 90000 if motion else h264.MAX_FRAME_RATE)
+                options = {"level": "31", "tune": "zerolatency"}
+                if motion:
+                    options["preset"] = "veryfast"
+                context.options = options
                 context.profile = "Baseline"
                 (context.colorspace, context.color_range,
                  context.color_primaries, context.color_trc) = color
@@ -66,10 +119,10 @@ def install_screen_h264_encoder():
     codecs.H264Encoder = ScreenH264Encoder
 
 
-def configure_video_bitrate(profile):
+def configure_video_bitrate(profile, qos=None):
     video_profile(profile)
     from aiortc.codecs import h264, vpx
-    install_screen_h264_encoder()
+    install_screen_h264_encoder(motion=profile == "motion", qos=qos)
     initial, maximum = VIDEO_BITRATE_BUDGETS[profile]
     for codec in (h264, vpx):
         codec.DEFAULT_BITRATE = max(codec.MIN_BITRATE, initial)
@@ -122,6 +175,21 @@ class CaptureClock:
         self.last = max(self.last + 1, round((current - self.origin) * 90_000))
         return self.last
 
+async def pace_frame(last, fps, now):
+    # Anchor to the scheduled instant and absorb timer overshoot up to one
+    # full period by shortening the next wait. Charging a moderate oversleep
+    # to every frame loses ~23% of the target rate at 60 Hz. A wake-up later
+    # than one full period restarts from the real instant; never replay a backlog.
+    import asyncio
+    if last is None:
+        return now()
+    period = 1 / fps
+    target = last + period
+    await asyncio.sleep(max(0, target - now()))
+    actual = now()
+    return target if actual - target < period else actual
+
+
 class ScreenQoS:
     """Bounded live FPS/resolution adaptation using authenticated RTCP reports.
 
@@ -169,7 +237,6 @@ class ScreenQoS:
             self.bad = self.good = 0
 
     async def pace(self):
-        import asyncio
         now = self.now()
         if self.sender is not None and now - self.last_poll >= 1:
             self.last_poll = now
@@ -182,6 +249,4 @@ class ScreenQoS:
             except Exception:
                 pass  # No fabricated telemetry; keep the last bounded budget.
         # Pull the newest source frame after the delay, not before.
-        if self.last_frame is not None:
-            await asyncio.sleep(max(0, self.last_frame + 1 / self.budget[2] - self.now()))
-        self.last_frame = self.now()
+        self.last_frame = await pace_frame(self.last_frame, self.budget[2], self.now)
