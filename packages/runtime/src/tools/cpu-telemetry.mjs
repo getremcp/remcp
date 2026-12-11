@@ -50,3 +50,13 @@ export function cpuFrequencyMHz(cores) {
   const speeds = cores.map(core => core?.speed).filter(speed => Number.isFinite(speed) && speed > 0 && speed <= 100000);
   return speeds.length ? Math.round(speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length) : null;
 }
+
+// Share only concurrent reads within this runtime. No completed result is
+// cached and no requester can cancel the observation for a different caller.
+export function singleFlightObservation(observe) {
+  let pending=null;
+  return function sample() {
+    if(!pending) pending=Promise.resolve().then(observe).finally(()=>{pending=null;});
+    return pending;
+  };
+}

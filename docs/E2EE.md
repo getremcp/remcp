@@ -69,8 +69,13 @@ replace OS permissions or provide a new OS sandbox.
 
 This is a development-only pilot contract, not evidence of production availability.
 The Review51 Files pilot uses a separate nonexportable browser key for files-read,
-isolated from the normal desktop key. Select encrypted files explicitly before
-any file request. Compare the device fingerprint independently; the local owner
+isolated from the normal desktop key. Files selects encrypted access automatically
+when the device advertises support; otherwise standard TLS browsing opens with
+a visible transport label. Switching to TLS from encrypted access requires a
+user action; losing encrypted capability does not downgrade the active view.
+The account/device-scoped encrypted intent survives reloads in the current browser
+tab when session storage is available; it is not proof or a device grant.
+Compare the device fingerprint independently; the local owner
 must approve the displayed browser key and exact root using the existing local
 trust CLI with mode files-read, --root and --tools. The browser verifies the
 authenticated scope and runtime generation on every request and rejects a
@@ -80,8 +85,130 @@ enrollment, root discovery, writes, terminal access, multi-root, Windows or
 macOS file-read scope is supplied. The preview is limited to 128 KiB UTF-8;
 verified downloads are bounded to 8 MiB to leave room for the agent response
 cache. Larger streaming transfers require a separate resource-lifecycle contract.
-A failed operation never falls back to TLS. The legacy cabinet remains TLS-only
+By default the restored local fingerprint is not a live proof and does not send any file requests. After an explicit successful directory verification in the Files workspace, the owner can opt in to reconnect while that panel remains open. AI Workspace still requires an explicit verification. Reconnection waits until the tab is visible and the browser checks the same existing file-specific key and saved device pin, then gets a fresh encrypted listing of the exact approved root. It never writes a new pin, authorizes a folder or stores the selected root across reloads. Changing scope or editing the root, cancellation and rejected verification disarm the opt-in. A failed operation never falls back to TLS. The legacy cabinet remains TLS-only
 for files.
+
+### Dedicated Linux worker candidate
+
+The new owner-local `files-read-isolated` grant is a separate development-only
+mode. It does not upgrade existing `files-read` grants or change God mode,
+allowedRoots, or the main runtime. The device owner independently verifies the
+browser fingerprint and explicitly approves one canonical directory:
+
+```sh
+remcp e2ee trust --mode files-read-isolated --root <APPROVED_DIRECTORY> --public-key <BROWSER_PUBLIC_KEY> --fingerprint <BROWSER_FINGERPRINT> --tools list_directory,read_file,read_binary,get_file_info,hash_file
+```
+
+Only after authenticated HPKE catalog negotiation can the paired agent start
+a private stdio worker for that grant. It uses the exact matching installed
+runtime version, a separate owner-private configuration, a bounded environment
+without inherited runtime overrides, and a distinct read-only MCP catalog.
+The internal attestation tool is not exposed to the browser. The agent checks
+the actual opened root descriptor and local grant revision before use.
+The new mode is refused by older agents; it never falls back to the main runtime.
+No runtime write tools are registered. At most four workers are retained per
+agent; idle, revoked, replaced or shutdown workers are retired. Each isolated
+read response has a 3 MiB plaintext envelope limit; binary chunks remain at most
+256 KiB. The existing aggregate 32 MiB retained/reserved budget and native Stop
+headroom are unchanged. Oversized responses fail inside encryption. For authenticated isolated Linux clients that explicitly bind the file root, a successful encrypted response includes a one-time result release token. After full decryption and scope verification, the client acknowledges it using HPKE on the same peer/session/call. The agent releases only that cached ciphertext, preserves the execution tombstone and rechecks the grant and runtime. Old clients retain TTL-based caching; older agents do not advertise the token. No buffer limit is increased. A fresh
+encrypted directory verification is required when the worker generation changes.
+This is application-level isolation under the existing OS user, not an OS
+sandbox or protection against a compromised local owner account.
+The isolated worker advertises typed directory formats in its authenticated
+tool catalog. Compatible browsers request snapshot-bound one-level pages of
+15 entries. Each cursor commits to the exact path, live directory descriptor
+identity, sorted bounded inventory, and page offset. The worker rescans up to
+4096 entries, rejects a changed snapshot or aliased/replaced directory, and
+reports incomplete scans or omitted ambiguous names. The browser independently
+validates each page, cursor, count, entry kind and path. Symbolic links and
+special entries cannot be opened through the interactive list. Isolated file
+reads and metadata refuse regular files whose opened descriptor has a link
+count other than one; reads recheck it before returning. Directory listings
+mark such entries blocked without reporting their size. This conservative
+restriction may also exclude legitimate deduplicated files within the root.
+It does not change ordinary TLS or legacy confined runtime permissions.
+The isolated worker enforces an 8 MiB per-file content and hashing limit before
+reading, even for direct MCP clients; metadata still reports size. Only SHA-256
+and binary chunks up to 256 KiB are accepted.
+The legacy
+typed format remains bounded to 256 displayable entries, 1024 scanned entries
+and 96 KiB of JSON. The isolated text-only format shares these scan bounds and excludes ambiguous names. Older agents retain their original listing; a
+malformed advertised typed schema fails closed instead of downgrading.
+For the typed worker, the browser also verifies the exact absolute file path
+in metadata, SHA-256 replies and each binary chunk; it rejects path aliases.
+No unverified typed reply falls back to standard TLS or legacy parsing.
+The browser may retain the last verified listing while reading a selected file;
+it disables navigation while busy and clears the listing and file contents on
+failure, cancellation, account/device changes or connection invalidation.
+Each isolated Linux content, metadata and listing operation verifies the
+opened root and target descriptors against their exact current paths, inode
+identity, nanosecond metadata snapshots and kernel mount IDs. A detected
+root/target replacement, moved directory, or nested mount fails closed.
+Literal dot-prefixed names remain valid, but parent traversal is denied.
+This is application-level revalidation, not an atomic filesystem snapshot,
+OS sandbox, or defense against privileged mount changes or an undetected
+rename-and-restore between checks. Unsupported procfs identity checks fail
+closed; no ordinary runtime fallback is permitted.
+
+Linux file path validation rejects control and bidirectional formatting
+characters, invalid Unicode surrogate code points, replacement characters,
+and names exceeding 255 UTF-8 bytes (4096 bytes for a full path).
+Ordinary Unicode names and literal POSIX backslashes remain unchanged; the
+agent, isolated runtime and browser refuse ambiguous paths rather than
+normalizing them to another file. Previously approved ambiguous paths require
+a new, unambiguous owner-approved directory. TLS is not an automatic fallback.
+This Linux grant does not authorize Windows/macOS paths, writes, automatic
+file-root enrollment or production release.
+
+### Windows x64 separate file-read candidate
+
+The local ACL verifier uses a fresh 128-bit request ID for each bounded
+request. The PowerShell worker returns the same ID with its decision;
+late, unsolicited, malformed or mismatched responses terminate the worker.
+A denial never caches or upgrades authority. Native Windows validation of
+this transport is required in addition to the portable regression.
+
+The private owner-manual lifecycle workflow includes a separate Windows
+encrypted-file QA job. It uses disposable canonical temp profiles and
+isolated npm prefixes, runs the actual ACL fixture and an 8 MiB native
+agent/loopback relay transfer, and requires exact successful receipts plus
+a zero exit code. This is native fixture evidence, not hosted production
+consent or release authorization. PR-only Linux coverage does not count
+as native Windows success.
+
+
+The Windows candidate uses a separate nonexportable browser identity, a
+dedicated source-only NTFS reader, and two local owner authorization stores.
+It does not reuse the Linux grant or expose native file tools to ordinary
+runtime or general HPKE control peers. Approve only a supported canonical
+absolute NTFS directory (not a drive root, UNC share, junction or alias) in
+an interactive PowerShell on the paired Windows computer:
+
+```powershell
+remcp e2ee windows-files-trust --root '<APPROVED_DIRECTORY>' --public-key '<BROWSER_PUBLIC_KEY>' --fingerprint '<BROWSER_FINGERPRINT>'
+```
+
+Independently confirm the full browser fingerprint and explicitly approve.
+The browser's command is display-only, not remote enrollment. Restart the
+agent after approval; grants expire within 24 hours. Locally revoke with
+`remcp e2ee windows-files-revoke`. The two-store DPAPI/HKCU design blocks
+the anchor before coordinated mutation and rejects restored ciphertext
+without a matching anchor. Administrators, SYSTEM and the OS owner are
+trusted; it is not protection against full-profile or administrator rollback.
+The candidate refuses foreign filesystem access rules and foreign registry
+mutation rules on the approved storage namespace. ACL checks run at
+admission, grant mutation and fresh anchor reads; failures are fail-closed.
+A bounded local PowerShell worker rechecks ACLs and the anchor for every read
+without caching authorization or restarting PowerShell for each packet.
+It does not change Windows ACLs automatically. If storage ACLs or locks are
+unsafe, local repair and explicit reapproval may be required.
+The reader limits file content to 8 MiB and binary chunks to 256 KiB,
+validates root identity and file digest, and rejects unsupported path names
+and reparse points. It does not implement Windows writes or remote
+terminal control. macOS and Windows ARM64 file-read providers are absent.
+The native loopback and browser fixture tests are not hosted production
+session evidence; publication, independent review, real owner acceptance
+and latency under sustained maximum-size transfers remain separate gates.
 
 ## Browser enrollment and desktop
 

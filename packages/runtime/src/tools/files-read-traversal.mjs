@@ -7,16 +7,18 @@ import { access, chmod, chown, copyFile, cp, lstat, mkdir, mkdtemp, open, readFi
 import { pipeline } from 'node:stream/promises';
 import { liveConfig, runtimeConfig } from '../config.mjs';
 import { documentKind } from '../documents.mjs';
+import {isolatedFileDirectory} from './isolated-file-directory.mjs';
 import { extractDocumentText } from '../document-text-task.mjs';
 import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
 import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
 import { applyHunks, parseUnifiedDiff } from '../patch.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
+import {validIsolatedPath} from './isolated-file-path.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
 
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, assertSnapshotEof, detectEol, openDirectoryPath, openEntryAtPath, openReadRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, assertSnapshotEof, assertIsolatedLinkCount, assertIsolatedContentFile, assertIsolatedDescriptor, detectEol, openDirectoryPath, openEntryAtPath, openReadRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
 
 export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null, acceptPath = null } = {}) {
   throwIfCancelled(signal);
@@ -127,10 +129,11 @@ export async function readTextFile(absolute, options = {}) {
 
 export async function readFileTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
+  if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail('Isolated file path must match exactly');
   // Documents first: a .docx or .pdf is not text, and the binary guard below would refuse it.
   const kind = documentKind(absolute);
   if (kind) {
-    const { buffer } = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, { signal: extra.signal });
+    const { buffer } = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, { signal: extra.signal, isolatedFiles:extra.isolatedFiles });
     throwIfCancelled(extra.signal);
     const extracted = await extractDocumentText(kind, buffer, { signal: extra.signal });
     throwIfCancelled(extra.signal);
@@ -145,7 +148,7 @@ export async function readFileTool(args, extra = {}) {
     return text(`${header}
 ${page.slice.join('\n')}`);
   }
-  const { content, encoding, eol } = await readTextFile(absolute, { signal: extra.signal });
+  const { content, encoding, eol } = await readTextFile(absolute, { signal: extra.signal, isolatedFiles:extra.isolatedFiles });
   throwIfCancelled(extra.signal);
   const lines = splitLines(content);
   const offset = Number.isFinite(Number(args.offset)) ? Math.trunc(Number(args.offset)) : 0;
@@ -220,9 +223,11 @@ export async function readImageTool(args, extra = {}) {
 }
 
 export async function hashFileTool(args, extra = {}) {
+  if(extra.isolatedFiles===true&&args.algorithm!==undefined&&args.algorithm!=='sha256')fail('Isolated hashing requires SHA-256');
   const absolute = await resolveSafePath(args.path);
+  if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail('Isolated file path must match exactly');
   let opened;
-  try { opened = await openReadRegularFile(absolute); }
+  try { opened = await openReadRegularFile(absolute,extra); }
   catch (error) {
     if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
     throw error;
@@ -249,9 +254,11 @@ export async function hashFileTool(args, extra = {}) {
     throwIfCancelled(extra.signal);
     const after = await handle.stat();
     throwIfCancelled(extra.signal);
+    if(extra.isolatedFiles===true){assertIsolatedContentFile(after);await assertIsolatedDescriptor(absolute,handle,opened.isolatedSnapshot);}
+    throwIfCancelled(extra.signal);
     if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
       fail('File changed during hashing');
-    return text(`${algorithm} ${hash.digest('hex')}  ${displayPath(absolute)} (${info.size} bytes)`);
+    return text(`${algorithm} ${hash.digest('hex')}  ${extra.isolatedFiles===true?absolute:displayPath(absolute)} (${info.size} bytes)`);
   } finally {
     await opened.close();
   }
@@ -338,6 +345,7 @@ export async function listEntry(directory, depth, maxDepth, prefix, pattern, dis
 }
 
 export async function listDirectoryTool(args, extra = {}) {
+  if(extra.isolatedFiles===true)return isolatedFileDirectory(args,extra);
   throwIfCancelled(extra.signal);
   const absolute = await resolveSafePath(args.path);
   const depth = clampInteger(args.depth, 1, 1, 5);
@@ -365,8 +373,9 @@ export async function openPathForInfo(absolute) {
   let directory;
   try {
     directory = await openDirectoryPath(absolute);
-    return { info: await directory.handle.stat(), close: directory.close };
+    return { info: await directory.handle.stat(), handle:directory.handle, close: directory.close };
   } catch (directoryError) {
+    if(directory)await directory.close().catch(()=>{});
     let canTryFile = directoryError?.code === 'ENOTDIR'
       || directoryError?.code === 'EISDIR'
       || (!directoryError?.code && /not a directory/i.test(directoryError?.message || ''));
@@ -389,7 +398,7 @@ export async function openPathForInfo(absolute) {
   }
   const opened = await openEntryAtPath(absolute, READ_NOFOLLOW_NONBLOCK);
   try {
-    return { info: await opened.handle.stat(), close: opened.close };
+    return { info: await opened.handle.stat(), handle:opened.handle, close: opened.close };
   } catch (error) {
     await opened.close().catch(() => {});
     throw error;
@@ -402,8 +411,9 @@ export async function getPathInfo(absolute) {
   finally { await opened.close().catch(() => {}); }
 }
 
-export async function getFileInfoTool(args) {
+export async function getFileInfoTool(args, extra = {}) {
   const absolute = await resolveSafePath(args.path);
+  if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail("Isolated file path must match exactly");
   let opened;
   try {
     opened = await openPathForInfo(absolute);
@@ -413,15 +423,24 @@ export async function getFileInfoTool(args) {
   }
   const { info } = opened;
   try {
+    if(extra.isolatedFiles===true){
+      assertIsolatedLinkCount(info);
+      const before=await assertIsolatedDescriptor(absolute,opened.handle);
+      const checked=await opened.handle.stat();
+      if(checked.dev!==info.dev||checked.ino!==info.ino||checked.size!==info.size||checked.mode!==info.mode||
+        checked.mtimeMs!==info.mtimeMs||checked.ctimeMs!==info.ctimeMs||checked.nlink!==info.nlink)fail('Isolated metadata changed');
+      await assertIsolatedDescriptor(absolute,opened.handle,before);
+      throwIfCancelled(extra.signal);
+    }
     const payload = {
-      path: displayPath(absolute),
+      path: extra.isolatedFiles===true?absolute:displayPath(absolute),
       type: info.isDirectory() ? 'directory' : info.isSymbolicLink() ? 'symlink' : info.isFile() ? 'file' : 'special',
       size: info.size,
       createdAt: info.birthtime.toISOString(),
       modifiedAt: info.mtime.toISOString(),
       permissions: `0${(info.mode & 0o777).toString(8)}`,
     };
-    if (info.isFile() && info.size <= MAX_INLINE_FILE_BYTES) {
+    if (extra.isolatedFiles!==true && info.isFile() && info.size <= MAX_INLINE_FILE_BYTES) {
       const regular = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES).catch(() => null);
       if (regular) {
         const decoded = decodeText(regular.buffer);

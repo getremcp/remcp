@@ -228,3 +228,21 @@ test('file-read approval stores an explicit root without widening or replacing o
     assert.deepEqual(vault.get().peers,[previous]);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('every explicit reapproval has a fresh peer grant generation without changing legacy grants',async()=>{
+ const directory=await mkdtemp(path.join(tmpdir(),'remcp-e2ee-grant-generation-'));
+ try{
+  const owner=await createE2eeIdentity(),legacy=await createE2eeIdentity();
+  const old={fingerprint:legacy.fingerprint,publicKey:legacy.publicKey,mode:'read',tools:['get_system_info'],label:'legacy'};
+  const vault=fakeVault({version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
+   identity:{publicKey:'test-device-only'},peers:[old]});
+  await manageE2eePeer(config,'trust',flags(owner),{directory,vault});
+  const first=vault.get().peers.find(p=>p.fingerprint===owner.fingerprint);
+  assert.match(first.peerGrantId,/^[a-f0-9-]{36}$/);
+  await manageE2eePeer(config,'revoke',{fingerprint:owner.fingerprint},{directory,vault});
+  await manageE2eePeer(config,'trust',flags(owner),{directory,vault});
+  const second=vault.get().peers.find(p=>p.fingerprint===owner.fingerprint);
+  assert.notEqual(second.peerGrantId,first.peerGrantId);
+  assert.deepEqual(vault.get().peers.find(p=>p.fingerprint===legacy.fingerprint),old);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});

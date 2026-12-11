@@ -70,6 +70,13 @@ export function formatE2eePressurePrometheus(sample) {
 export async function manageE2eePolicy(action = 'status', flags = {}) {
   const config = loadConfig(false) || {};
   const mode = String(action || 'status').toLowerCase();
+  if (['windows-files-trust','windows-files-revoke'].includes(mode)) {
+    const {manageWindowsFileConsent}=await import('./windows-file-read/local-command.mjs');
+    const result=await manageWindowsFileConsent(config,mode,flags);
+    console.log(JSON.stringify(result,null,2));
+    restartPersistentServiceIfInstalled(config,{deferLinux:true,deferWindows:true});
+    return;
+  }
   if (mode === 'approve') {
     const result=await approveE2eeFromTerminal({code:flags.code});
     console.log(JSON.stringify(result,null,2));
@@ -116,7 +123,7 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     return;
   }
   if (!['require', 'on', 'off'].includes(mode))
-    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve]');
+    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|windows-files-trust|windows-files-revoke]');
   const required = mode !== 'off';
   const restarted = setE2eeRequirement(config, required);
   if (required) {

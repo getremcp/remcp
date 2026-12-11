@@ -9,7 +9,7 @@ import { persistentServiceExpected, canonicalServiceCliPath, canonicalServiceNod
 import { configDir, home, macLogFile, macServiceFile, macServiceLabel } from './env.mjs';
 import { run } from './shell.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
-import { resolvedCliScript, shellQuote, xmlEscape } from './service-paths.mjs';
+import { resolvedCliScript, shellQuote, xmlEscape, managedCliPathBlock } from './service-paths.mjs';
 
 export function macLaunchDomain() {
   if (typeof process.getuid !== 'function') throw new Error('Could not determine the current macOS user');
@@ -39,14 +39,7 @@ function interactiveShellProfile() {
 
 function upsertManagedPathBlock(file) {
   if (!file) return false;
-  const block = [
-    remcpPathBlockStart,
-    'case ":$PATH:" in',
-    '  *":$HOME/.local/bin:"*) ;;',
-    '  *) export PATH="$HOME/.local/bin:$PATH" ;;',
-    'esac',
-    remcpPathBlockEnd,
-  ].join('\n');
+  const block = managedCliPathBlock;
   let current = '';
   try { current = fs.readFileSync(file, 'utf8'); }
   catch (error) { if (error?.code !== 'ENOENT') throw error; }

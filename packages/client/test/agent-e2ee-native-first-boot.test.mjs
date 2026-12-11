@@ -19,7 +19,7 @@ test('first strict E2EE boot on the owner OS persists its HPKE identity and safe
   const config={deviceId:randomUUID(),deviceToken:randomUUID(),
     serverUrl:'https://remcp.site',requireE2ee:true,
     persistState:async change=>persisted.push(change)};
-  const deps={initialize:cfg=>initializeDeviceE2ee(cfg,{directory}),
+  const deps={initialize:(cfg,opts)=>initializeDeviceE2ee(cfg,{...opts,directory}),
     load:cfg=>loadDeviceE2eeProfile(cfg,{directory}),
     // Native QA may not wait indefinitely for somebody to unlock a desktop.
     delay:async()=>{throw new Error('native_qa_owner_vault_locked');},report:()=>{}};

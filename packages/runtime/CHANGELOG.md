@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.291 — 2026-12-07
+
+**Owner-approved isolated Linux encrypted file browsing (read-only).**
+
+- Add a dedicated bounded runtime with explicit local read-only approval and no fallback to the ordinary file transport.
+- Verify device and runtime identity, absolute paths and encrypted file contents; reject replaced roots, revoked grants and stale sessions.
+- Add typed directory entries and snapshot-bound 15-entry pages; scan at most 4096 entries and mark incomplete results.
+- Refuse multiply linked files and enforce an 8 MiB content limit, bounded text listings and safe filenames in the isolated grant; preserve legacy confined runtime compatibility. Windows/macOS encrypted file providers and encrypted write operations are not included.
+
 ## 0.2.290 — 2026-12-07
 
 **Bound dependency-free content search reads and report incomplete coverage.**

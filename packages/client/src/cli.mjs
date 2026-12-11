@@ -44,7 +44,7 @@ function parse(argv) {
 }
 
 function printHelp() {
-  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
+  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp dashboard-qr [--svg]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|windows-files-trust|windows-files-revoke|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
 }
 
 // The running agent snapshots update policy at startup. A saved toggle alone does not
@@ -83,7 +83,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log('verified');
     return;
   }
-
+  if (command === 'dashboard-qr') { (await import('./cli/pairing-qr.mjs')).printDashboardQr({ svg: flags.svg === true }); return; }
   if (command === '__verify-linux-service') { verifyLinuxService(); console.log('verified'); return; }
   if (handleFutureConfigCommand(command, positional[0], VERSION)) return;
   if (command === 'mcp') {

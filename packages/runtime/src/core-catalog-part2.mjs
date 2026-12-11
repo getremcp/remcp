@@ -304,9 +304,10 @@ export const coreToolDefinitionsPart2 = [
   {
     name: 'get_system_info',
     title: 'Get system info',
-    description: 'Report machine health and host facts for the paired computer: operating system and kernel, CPU model/load, memory pressure, free disk space, uptime, and default shell. Use environment for PATH/shell/runtime environment variables and get_runtime_info for ReMCP-specific version, policy, roots, and limits.',
+    description: 'Report a read-only hardware snapshot for the paired computer: CPU clocks and utilization, memory and SPD, GPU and VRAM, disk I/O and SMART, temperatures, battery, measured power and network adapter telemetry when supported. Includes OS, uptime, measurement sources and collection interval. Missing sensors are unknown. Use environment for runtime environment details and get_runtime_info for runtime policy and limits.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: readOnly,
+    outputSchema: {type:'object',properties:{text:{type:'string'},data:{type:'object',description:'Complete hardware snapshot projection, when within the output budget.'}},anyOf:[{required:['data']},{required:['text']}],additionalProperties:false},
     handler: systemToolHandlers.get_system_info,
   },
   {

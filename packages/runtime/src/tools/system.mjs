@@ -1,3 +1,4 @@
+import {networkHardware} from './network-hardware.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -6,8 +7,13 @@ import { statfs } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { runtimeConfig } from '../config.mjs';
 import { clampInteger, fail, requireInteger, text } from '../util.mjs';
-import { cpuUtilizationRatio, cpuFrequencyMHz, cpuPerCoreUtilizationRatios, scheduleCpuSampleAndProbes } from './cpu-telemetry.mjs';
+import { cpuUtilizationRatio, cpuFrequencyMHz, cpuPerCoreUtilizationRatios, scheduleCpuSampleAndProbes, singleFlightObservation } from './cpu-telemetry.mjs';
 import { diskVolumes, networkRates, thermalReadings } from './system-telemetry.mjs';
+import { advancedHardware, selectReportedPower } from './advanced-hardware.mjs';
+import { windowsBoardInventory } from './hardware-passport.mjs';
+import { hardwareInventory } from './hardware-inventory.mjs';
+import { diskIoRates, hardwarePower } from './hardware-sensors.mjs';
+import { collectWindowsPdhSnapshot } from './windows-pdh-snapshot.mjs';
 import { readDarwinMemoryPressure } from './darwin-memory-pressure.mjs';
 
 const run = promisify(execFile);
@@ -58,7 +64,8 @@ async function diskUsage() {
   }
 }
 
-export async function getSystemInfoTool() {
+async function collectSystemInfo() {
+  const startedAt=Date.now();
   const cpus = os.cpus();
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
@@ -66,21 +73,35 @@ export async function getSystemInfoTool() {
   // On Windows, the PowerShell sensor probes can saturate short CPU samples.
   // Measure CPU before launching them; keep other platforms' parallel probes.
   // Load average is queue length, never a percentage.
-  const { cpus: sampledCpus, probes } = await scheduleCpuSampleAndProbes(
+  const { cpus: sampledCpus, probes: pendingProbes } = await scheduleCpuSampleAndProbes(
     process.platform,
     () => new Promise(resolve => setTimeout(() => resolve(os.cpus()), 140)),
-    () => ({
+    async () => {
+      // Collect PDH before starting concurrent PowerShell/WMI processes on
+      // small Windows VMs; both disk and GPU consume the same observation.
+      const pdh=process.platform==='win32'?await collectWindowsPdhSnapshot():null;
+      if(process.platform==='win32')await windowsBoardInventory();
+      return {
       diskPromise: diskUsage(),
       volumesPromise: diskVolumes(),
       thermalPromise: thermalReadings(),
       networkPromise: networkRates(),
+      networkHardwarePromise: networkHardware().catch(()=>null),
+      diskIoPromise: diskIoRates(pdh),
+      powerPromise: hardwarePower(),
+      inventoryPromise: hardwareInventory(),
+      advancedPromise: advancedHardware(pdh).catch(()=>null),
       memoryPressurePromise: process.platform === 'darwin'
         ? readDarwinMemoryPressure() : Promise.resolve(null),
-    }),
+      };
+    },
   );
+  const probes=await pendingProbes;
   const utilizationRatio = cpuUtilizationRatio(cpus, sampledCpus);
-  const frequencyMHz = cpuFrequencyMHz(sampledCpus);
-  return text(JSON.stringify({
+  const inventory = await probes.inventoryPromise;
+  const advanced = await probes.advancedPromise;
+  const frequencyMHz = inventory?.frequencyMHz ?? cpuFrequencyMHz(sampledCpus);
+  const report={
     hostname: os.hostname(),
     platform: process.platform,
     release: os.release(),
@@ -94,6 +115,8 @@ export async function getSystemInfoTool() {
       utilizationRatio,
       perCoreUtilizationRatios: cpuPerCoreUtilizationRatios(cpus, sampledCpus),
       frequencyMHz,
+      frequencySource: inventory?.frequencyMHz != null ? "linux-cpufreq" : frequencyMHz != null ? "os-reported" : null,
+      perCoreFrequencyMHz: inventory?.perCoreFrequencyMHz ?? null,
       loadAverage: process.platform === 'win32' ? null : load.map(value => Number(value.toFixed(2))),
       loadPerCore: process.platform === 'win32' || !cpus.length ? null : Number((load[0] / cpus.length).toFixed(2)),
     },
@@ -108,10 +131,46 @@ export async function getSystemInfoTool() {
     volumes: await probes.volumesPromise,
     temperatures: await probes.thermalPromise,
     network: await probes.networkPromise,
+    networkHardware: await probes.networkHardwarePromise,
+    diskIo: await probes.diskIoPromise,
+    power: selectReportedPower(await probes.powerPromise, advanced),
+    advanced,
+    inventory: inventory ? {manufacturer:inventory.manufacturer,model:inventory.model,motherboard:inventory.motherboard,
+      biosVersion:inventory.biosVersion,physicalCores:inventory.physicalCores,battery:inventory.battery,fans:inventory.fans,gpus:inventory.gpus} : null,
     home: os.homedir(),
     tempDir: os.tmpdir(),
     runtimeName: runtimeConfig.name,
-  }, null, 2));
+  };
+  report.observation={
+    schemaVersion:1,kind:'snapshot',startedAt,completedAt:Math.max(startedAt,Date.now()),
+    // Collection interval is not a timestamp for cached device/driver readings.
+    // Individual provider observation timestamps remain in their original fields.
+    units:{utilizationRatio:'fraction',usedRatio:'fraction',frequencyMHz:'MHz',memoryClockMHz:'MHz',ratedMTs:'MT/s',configuredMTs:'MT/s',temperatureCelsius:'°C',watts:'W',bytes:'B',bytesPerSecond:'B/s',signalDbm:'dBm',linkMbps:'Mbit/s'},
+    missingValue:'null-or-absent',
+  };
+  return systemObservationResult(report);
+}
+
+export function systemObservationResult(report){
+  const rendered=JSON.stringify(report,null,2);
+  const result=text(rendered);
+  // Retain legacy JSON text and the existing output budget. Structured data
+  // is a projection of that same complete report, never a second observation.
+  // Omit home/temp directory, shell and host identity from this projection.
+  const keys=['platform','release','arch','uptimeSeconds','cpu','memory','disk','volumes','temperatures','network','networkHardware','diskIo','power','advanced','inventory','observation'];
+  if(result.content[0].text===rendered){
+    const serialized=JSON.parse(rendered);
+    const data=Object.fromEntries(keys.filter(key=>Object.hasOwn(serialized,key)).map(key=>[key,serialized[key]]));
+    if(Buffer.byteLength(JSON.stringify({data}),'utf8')<=256*1024)result.structuredContent={data};
+  }
+  return result;
+}
+
+// Independent MCP/monitor callers must not launch simultaneous Windows
+// hardware probes in the same runtime process.
+const observeSystemInfo=singleFlightObservation(collectSystemInfo);
+export async function getSystemInfoTool() {
+  return process.platform==='win32'?observeSystemInfo():collectSystemInfo();
 }
 
 export async function listProcessesTool(args) {

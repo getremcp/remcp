@@ -3,7 +3,7 @@ import {createE2eeIdentity,exportE2eeIdentity,importE2eeIdentity,e2eeFingerprint
 import {createE2eeVault} from './e2ee-vault.mjs';
 import {withE2eeVaultMutation} from './e2ee-vault-lock.mjs';
 import {configDir} from './env.mjs';
-import {FILE_READ_MODE,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity} from '../e2ee-file-read-policy.mjs';
+import {isFileReadMode,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity,validWindowsFileReadGrant,WINDOWS_FILE_READ_MODE} from '../e2ee-file-read-policy.mjs';
 
 export function e2eePairingBinding(config){
   if(!config?.deviceId||typeof config.deviceToken!=='string'||!config.deviceToken||!config.serverUrl)
@@ -21,27 +21,41 @@ export async function loadDeviceE2eeProfile(config,{directory=configDir}={}) {
   if(!record?.identity||record.deviceId!==config.deviceId||record.pairing!==e2eePairingBinding(config)||!Array.isArray(record.peers))
     throw new Error('E2EE identity missing from OS vault; refusing transport downgrade');
   const identity=await importE2eeIdentity(record.identity);
+  // Only peers already admitted to the dedicated mode at startup use the
+  // optimized Windows metadata path. A changed mode requires a new profile.
+  const windowsPeers=new Set(record.peers.filter(peer=>peer?.mode==='windows-files-read').map(peer=>peer.fingerprint));
   return {identity,getPeer:async fingerprint=>{
-    const current=await vault.read();
+    // Only the dedicated Windows file mode uses the metadata cache; existing
+    // control/read modes retain their original full OS-vault read semantics.
+    const optimized=Boolean(vault.readAuthorization&&windowsPeers.has(fingerprint));
+    const current=await (optimized?vault.readAuthorization():vault.read());
     if(current?.deviceId!==config.deviceId||current.pairing!==e2eePairingBinding(config)||
         current.identity?.publicKey!==identity.publicKey)return null;
-    return current.peers?.find(peer=>peer.fingerprint===fingerprint)||null;
+    const peer=current.peers?.find(peer=>peer.fingerprint===fingerprint)||null;
+    return optimized&&peer?.mode!=='windows-files-read'?null:peer;
   }};
 }
 export async function initializeDeviceE2ee(config,{directory=configDir,rotate=false,
-  vault=createE2eeVault({directory})}={}) {
+  vault=createE2eeVault({directory}),beforeCommit}={}) {
   if(!config?.deviceId)throw new Error('Pair this computer before initializing E2EE');
   return withE2eeVaultMutation(directory,async()=>{
     const existing=await vault.read();
+    if(existing&&rotate&&existing.peers?.some(peer=>peer?.mode===WINDOWS_FILE_READ_MODE))
+      throw new Error('Revoke Windows file grants through coordinated local revocation before rotating the device identity');
     if(existing&&!rotate){
       if(existing.deviceId!==config.deviceId||existing.pairing!==e2eePairingBinding(config))
         throw new Error('OS vault belongs to another pairing; use local remcp e2ee rotate to revoke old peers');
       const identity=await importE2eeIdentity(existing.identity);
+      await beforeCommit?.();
       return {publicKey:identity.publicKey,fingerprint:identity.fingerprint};
     }
     const identity=await createE2eeIdentity();
-    await vault.write({version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
-      identity:await exportE2eeIdentity(identity),peers:[]});
+    const record={version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
+      identity:await exportE2eeIdentity(identity),peers:[]};
+    // The automatic caller persists its no-downgrade fence under this same
+    // lock before a new identity can become durable, even with a lost ACK.
+    await beforeCommit?.();
+    await vault.write(record);
     return {publicKey:identity.publicKey,fingerprint:identity.fingerprint};
   });
 }
@@ -49,11 +63,11 @@ export async function initializeDeviceE2ee(config,{directory=configDir,rotate=fa
 // read access. The device owner must independently name every allowed tool.
 export function parseE2eePeerTools(mode,raw) {
   const tools=raw===undefined?undefined:String(raw).split(',');
-  if((mode==='read'||mode===FILE_READ_MODE)&&!tools)throw new Error('Read-only E2EE peers require an explicit --tools allowlist');
+  if((mode==='read'||isFileReadMode(mode))&&!tools)throw new Error('Read-only E2EE peers require an explicit --tools allowlist');
   if(tools&&(!tools.length||tools.length>64||
       tools.some(name=>!/^[_a-z0-9]{1,80}$/.test(name))||new Set(tools).size!==tools.length))
     throw new Error('Invalid tool allowlist');
-  if(mode===FILE_READ_MODE&&tools.some(name=>!FILE_READ_TOOLS.includes(name)))throw new Error('Invalid encrypted file-read tool allowlist');
+  if(isFileReadMode(mode)&&tools.some(name=>!FILE_READ_TOOLS.includes(name)))throw new Error('Invalid encrypted file-read tool allowlist');
   return tools;
 }
 export async function manageE2eePeer(config,action,flags,{directory=configDir,expectedDeviceKey,
@@ -78,21 +92,23 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
     }));
     const fingerprint=String(flags.fingerprint||'').toLowerCase();
     if(!/^[0-9a-f]{64}$/.test(fingerprint))throw new Error('An independently verified full fingerprint is required');
+    if(record.peers.some(peer=>peer.fingerprint===fingerprint&&peer.mode===WINDOWS_FILE_READ_MODE))
+      throw new Error('Windows file grants require coordinated local approval or revocation; generic peer mutation refused');
     if(action==='revoke'){
       record.peers=record.peers.filter(peer=>peer.fingerprint!==fingerprint);
     }else{
       const publicKey=String(flags['public-key']||''),mode=String(flags.mode||'read');
       if(await e2eeFingerprint(publicKey)!==fingerprint)throw new Error('Public key does not match confirmed fingerprint');
-      if(!['read','control',FILE_READ_MODE].includes(mode))throw new Error('Peer mode must be read, control or files-read');
+      if(!['read','control'].includes(mode)&&!isFileReadMode(mode))throw new Error('Peer mode must be read, control, files-read or files-read-isolated');
       const fileRoot=flags.root;
-      if(mode===FILE_READ_MODE&&!validFileReadRoot(fileRoot))throw new Error('File-read mode requires one explicit non-root Linux --root');
-      if(mode!==FILE_READ_MODE&&fileRoot!==undefined)throw new Error('--root requires files-read mode');
+      if(isFileReadMode(mode)&&!validFileReadRoot(fileRoot))throw new Error('File-read mode requires one explicit non-root Linux --root');
+      if(!isFileReadMode(mode)&&fileRoot!==undefined)throw new Error('--root requires a file-read mode');
       if(record.peers.length>=32&&!record.peers.some(peer=>peer.fingerprint===fingerprint))
         throw new Error('Maximum 32 encryption peers');
       const tools=parseE2eePeerTools(mode,flags.tools);
-      const fileScope=mode===FILE_READ_MODE
+      const fileScope=isFileReadMode(mode)
         ?{fileRoot,fileRootIdentity:await captureFileReadRootIdentity(fileRoot),fileGrantId:randomUUID()}:{};
-      const peer={fingerprint,publicKey,mode,...(tools?{tools}:{}),...fileScope,
+      const peer={fingerprint,publicKey,mode,peerGrantId:randomUUID(),...(tools?{tools}:{}),...fileScope,
         label:String(flags.label||'Trusted client').slice(0,80)};
       record.peers=[...record.peers.filter(item=>item.fingerprint!==fingerprint),peer];
     }
@@ -106,4 +122,37 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
   // Listing grants is read-only and should remain available to the owner
   // even if a previous mutation process crashed while holding its lock.
   return action==='peers'?perform():withE2eeVaultMutation(directory,perform);
+}
+
+// A separately installed local provider is NOT an enrollment authority. The
+// existing owner-vault peer must match the provider on every admission.
+export function bindWindowsFileAccess(config,profile,provider){
+  const deny=()=>{throw new Error('windows_file_access_unavailable');};
+  const pairing=e2eePairingBinding(config),identity=profile?.identity;
+  if(!identity||typeof profile.getPeer!=='function'||provider?.pairing!==pairing||
+    provider.deviceFingerprint!==identity.fingerprint||!validWindowsFileReadGrant(provider.peer)||
+    typeof provider.close!=='function'||typeof provider.access?.assertCurrent!=='function'||
+    typeof provider.access?.getRuntimeState!=='function')deny();
+  const fields=p=>JSON.stringify([p?.fingerprint,p?.publicKey,p?.mode,p?.fileRoot,p?.fileRootIdentity,p?.fileGrantId,Array.isArray(p?.tools)?[...p.tools].sort():null]);
+  const pinned=fields(provider.peer),fingerprint=provider.peer.fingerprint;let closed=false;
+  const close=()=>{if(!closed){closed=true;provider.close();}};
+  const check=async peer=>{
+    if(closed||!validWindowsFileReadGrant(peer)||fields(peer)!==pinned||e2eePairingBinding(config)!==pairing)deny();
+    const current=await profile.getPeer(peer.fingerprint);
+    if(closed||fields(current)!==pinned)deny();
+    return current;
+  };
+  const getPeer=async fp=>{
+    if(fp!==fingerprint)return profile.getPeer(fp);
+    if(closed)return null;
+    try{
+      const current=await profile.getPeer(fp);
+      if(closed||fields(current)!==pinned||e2eePairingBinding(config)!==pairing){close();return null;}
+      return current;
+    }catch(error){close();throw error;}
+  };
+  return Object.freeze({close,getPeer,access:Object.freeze({
+    getRuntimeState:peer=>{if(closed||fields(peer)!==pinned)deny();return provider.access.getRuntimeState(peer);},
+    assertCurrent:async(peer,mcp)=>{try{await check(peer);if(await provider.access.assertCurrent(peer,mcp)!==true)deny();await check(peer);return true;}catch(error){close();throw error;}}
+  })});
 }

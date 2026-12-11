@@ -1,13 +1,17 @@
-import path from 'node:path';
 import process from 'node:process';
 import {createHash} from 'node:crypto';
 import {lstat,realpath} from 'node:fs/promises';
 
 export const FILE_READ_TOOLS=Object.freeze(['list_directory','read_file','read_binary','get_file_info','hash_file']);
 export const FILE_READ_MODE='files-read';
+export const ISOLATED_FILE_READ_MODE='files-read-isolated';
+export const isFileReadMode=mode=>mode===FILE_READ_MODE||mode===ISOLATED_FILE_READ_MODE;
 const fail=()=>{throw new Error('encrypted_file_scope_unavailable');};
-const clean=value=>typeof value==='string'&&value.length<=4096&&value.startsWith('/')&&
-  !/[\x00-\x1f\x7f]/.test(value)&&path.posix.normalize(value)===value&&!value.endsWith('/');
+const unsafeName=/[\p{Cc}\p{Cs}\p{Bidi_Control}\ufffd]/u;
+const cleanName=name=>name.length>0&&name.length<=255&&name!=='.'&&name!=='..'&&
+  !unsafeName.test(name)&&Buffer.byteLength(name,'utf8')<=255;
+const clean=value=>typeof value==='string'&&value.length>1&&value.length<=4096&&value.startsWith('/')&&
+  Buffer.byteLength(value,'utf8')<=4096&&value.slice(1).split('/').every(cleanName);
 export function validFileReadRoot(root){
   return process.platform==='linux'&&clean(root)&&
     !['/proc','/sys','/dev'].some(base=>root===base||root.startsWith(base+'/'));
@@ -33,7 +37,7 @@ export async function assertFileReadRoot(peer){
   if(!validFileReadGrant(peer)||await captureFileReadRootIdentity(peer.fileRoot)!==peer.fileRootIdentity)fail();
 }
 export function validFileReadGrant(peer){
-  return peer?.mode===FILE_READ_MODE&&validFileReadRoot(peer.fileRoot)&&
+  return isFileReadMode(peer?.mode)&&validFileReadRoot(peer.fileRoot)&&
     typeof peer.fileRootIdentity==='string'&&/^[a-f0-9]{64}$/.test(peer.fileRootIdentity)&&
     typeof peer.fileGrantId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(peer.fileGrantId)&&
     Array.isArray(peer.tools)&&peer.tools.length>0&&peer.tools.length<=FILE_READ_TOOLS.length&&
@@ -62,12 +66,28 @@ export function assertFileReadArguments(params,peer){
   if(!args||typeof args!=='object'||Array.isArray(args)||!clean(args.path)||
     !(args.path===peer.fileRoot||args.path.startsWith(peer.fileRoot+'/')))fail();
   const names={
-    list_directory:['path','depth'],read_file:['path','offset','length'],
+    list_directory:peer.mode===ISOLATED_FILE_READ_MODE?['path','depth','format','cursor']:['path','depth'],read_file:['path','offset','length'],
     read_binary:['path','offset_bytes','length_bytes'],get_file_info:['path'],hash_file:['path','algorithm'],
   }[params.name];
   if(Object.keys(args).some(name=>!names.includes(name)))fail();
-  if(params.name==='list_directory'&&args.depth!==undefined&&args.depth!==1)fail();
+  if(params.name==='list_directory'&&((args.depth!==undefined&&args.depth!==1)||(args.format!==undefined&&!['json','json-page'].includes(args.format))||(args.cursor!==undefined&&(args.format!=='json-page'||typeof args.cursor!=='string'||!/^[a-f0-9]{64}:(?:0|[1-9][0-9]{0,3})$/.test(args.cursor)))))fail();
   if(params.name==='hash_file'&&args.algorithm!==undefined&&args.algorithm!=='sha256')fail();
   if(params.name==='read_binary'&&(!Number.isSafeInteger(args.offset_bytes)||args.offset_bytes<0||
     !Number.isSafeInteger(args.length_bytes)||args.length_bytes<1||args.length_bytes>256*1024))fail();
+}
+
+// Separate Windows admission. Never infer authority from a runtime catalog.
+export {WINDOWS_FILE_MODE as WINDOWS_FILE_READ_MODE,WINDOWS_FILE_TOOLS as WINDOWS_FILE_READ_TOOLS} from './cli/windows-file-read/contract.mjs';
+import {WINDOWS_FILE_MODE as WINDOWS_FILE_READ_MODE,WINDOWS_FILE_TOOLS as WINDOWS_FILE_READ_TOOLS,rootValid as windowsRoot,relativeValid as windowsRelative,validDigest as windowsDigest,validGrantId,exact} from './cli/windows-file-read/contract.mjs';
+export function validWindowsFileReadGrant(peer){
+  return peer?.mode===WINDOWS_FILE_READ_MODE&&windowsRoot(peer.fileRoot)&&windowsDigest(peer.fileRootIdentity)&&
+    validGrantId(peer.fileGrantId)&&
+    Array.isArray(peer.tools)&&peer.tools.length===WINDOWS_FILE_READ_TOOLS.length&&WINDOWS_FILE_READ_TOOLS.every(name=>peer.tools.includes(name));
+}
+export function assertWindowsFileReadArguments(params,peer){
+  if(!validWindowsFileReadGrant(peer)||!peer.tools.includes(params?.name))fail();
+  const a=params.arguments;
+  if(params.name==='windows_file_list'){
+    if(!exact(a,'relative')||!windowsRelative(a.relative,true))fail();
+  }else if(!exact(a,'relative,offset,length,expectedSha256')||!windowsRelative(a.relative)||!Number.isSafeInteger(a.offset)||a.offset<0||a.offset>8*1024*1024||!Number.isSafeInteger(a.length)||a.length<1||a.length>256*1024||!(a.offset===0&&a.expectedSha256===null||windowsDigest(a.expectedSha256)))fail();
 }

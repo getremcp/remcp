@@ -3,13 +3,19 @@ import { randomUUID,createHash } from 'node:crypto';
 import { E2EE_PROTOCOL, E2EE_MESSAGE_LIMIT, E2EE_CHUNK_BYTES, E2EE_PACKET_LIMIT, openE2eePacket, sealE2eeMessage,
   createE2eeReplayGuard } from './agent-e2ee-crypto.mjs';
 import {checkEnrollmentIntent,validEnrollmentCode,ENROLL_TTL_MS} from './e2ee-enrollment-code.mjs';
-import {FILE_READ_MODE,validFileReadGrant,fileReadToolAllowed,assertFileReadRuntime,assertFileReadArguments,assertFileReadRoot} from './e2ee-file-read-policy.mjs';
+import {ISOLATED_FILE_READ_MODE,isFileReadMode,validFileReadGrant,fileReadToolAllowed,assertFileReadRuntime,assertFileReadArguments,assertFileReadRoot,WINDOWS_FILE_READ_MODE,WINDOWS_FILE_READ_TOOLS,validWindowsFileReadGrant,assertWindowsFileReadArguments} from './e2ee-file-read-policy.mjs';
 
 const encode=new TextEncoder(), decode=new TextDecoder('utf-8',{fatal:true});
 const deny=()=>{throw new Error('e2ee_request_rejected');};
 const TTL=120000, BUFFER_LIMIT=32*1024*1024, CALL_LIMIT=2048, ACTIVE_LIMIT=16, PACKET_LIMIT=32;
 // Worst-case encoded response; reserve before any native side effect.
-const RESULT_RESERVE=Math.ceil(E2EE_MESSAGE_LIMIT/E2EE_CHUNK_BYTES)*(E2EE_PACKET_LIMIT+1)+2;
+const reserveFor=bytes=>Math.ceil(bytes/E2EE_CHUNK_BYTES)*(E2EE_PACKET_LIMIT+1)+2;
+const RESULT_RESERVE=reserveFor(E2EE_MESSAGE_LIMIT);
+// The isolated worker has a bounded read-only catalog (including 256 KiB
+// binary chunks). A tighter encrypted result cap permits independent grants
+// to make progress while preserving the same total and Stop headroom.
+const ISOLATED_FILE_RESULT_LIMIT=3*1024*1024;
+const ISOLATED_FILE_RESERVE=reserveFor(ISOLATED_FILE_RESULT_LIMIT);
 // These native handlers return only a bounded session identity / booleans.
 // Preserve capacity for lifecycle traffic while large tool results are held.
 const LIFECYCLE_TOOLS=new Set(['desktop_webrtc_stop','desktop_webrtc_heartbeat','desktop_webrtc_status']);
@@ -19,16 +25,32 @@ const LIFECYCLE_HEADROOM=1024*1024, LIFECYCLE_RESERVE=E2EE_PACKET_LIMIT+2;
 const STOP_HEADROOM=512*1024, STOP_CALL_RESERVE=32, LIFECYCLE_CALL_RESERVE=64;
 const isLifecycle=request=>request?.method==='tools/call'&&LIFECYCLE_TOOLS.has(request.params?.name);
 const policyOf=peer=>JSON.stringify([peer.fingerprint,peer.publicKey,peer.mode,
-  peer.tools===undefined?null:[...new Set(peer.tools)].sort(),peer.fileRoot??null,peer.fileRootIdentity??null,peer.fileGrantId??null]);
+  peer.tools===undefined?null:[...new Set(peer.tools)].sort(),peer.fileRoot??null,peer.fileRootIdentity??null,peer.fileGrantId??null,
+  peer.peerGrantId??null]);
+const validPeerGrantId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 // readOnlyHint comes from the mutable runtime catalog, not an authority.
 // A read grant allows only specifically reviewed basic-status capabilities.
 // Never infer new read powers from a forged annotation or overbroad OS grant.
 const READ_SAFE_E2EE_TOOLS=new Set(['get_system_info','desktop_webrtc_status']);
-export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeState,invokeRuntimeTool,now=Date.now,monotonicNow=()=>performance.now()}) {
+export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeState,fileRuntimeProvider,invokeRuntimeTool,windowsFileAccess,now=Date.now,monotonicNow=()=>performance.now()}) {
   if(!identity?.keys||typeof getPeer!=='function'||typeof getRuntimeState!=='function')deny();
   const epoch=randomUUID(), replay=createE2eeReplayGuard();
   const uploads=new Map(), results=new Map(), executed=new Map(), active=new Map();
   const lifetime=new AbortController();
+  const scoped=peer=>isFileReadMode(peer.mode)||peer.mode===WINDOWS_FILE_READ_MODE;
+  // The Windows provider must be installed by trusted local agent code. Neither
+  // a relay request nor a stored peer record can enable this capability alone.
+  const windowsState=peer=>{
+    if(!validWindowsFileReadGrant(peer)||typeof windowsFileAccess?.getRuntimeState!=='function'||typeof windowsFileAccess?.assertCurrent!=='function')deny();
+    const state=windowsFileAccess.getRuntimeState(peer);
+    if(!state?.mcp||state.mcp===getRuntimeState()?.mcp||state.runtimeDown||typeof state.mcp.listTools!=='function'||typeof state.mcp.callTool!=='function')deny();
+    return state;
+  };
+  // Dedicated providers never fall back to the ordinary RPC runtime.
+  const runtimeFor=peer=>peer.mode===WINDOWS_FILE_READ_MODE?windowsState(peer)
+    :peer.mode===ISOLATED_FILE_READ_MODE?fileRuntimeProvider?.get(peer)??{mcp:null,runtimeDown:true}
+    :getRuntimeState();
+  const assertRuntime=(peer,mcp)=>{const state=runtimeFor(peer);if(!mcp||state.runtimeDown||state.mcp!==mcp)deny();};
   const fileRuntimeIds=new WeakMap();
   const fileRuntimeId=(mcp,peer)=>{
     if(!mcp||(typeof mcp!=='object'&&typeof mcp!=='function'))deny();
@@ -56,13 +78,20 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   async function peerFor(p) {
     if(closed)deny();
     const peer=await getPeer(p?.from);
-    if(closed||!peer||peer.fingerprint!==p.from||!['read','control',FILE_READ_MODE].includes(peer.mode)||
+    if(closed||!peer||peer.fingerprint!==p.from||(!['read','control',WINDOWS_FILE_READ_MODE].includes(peer.mode)&&!isFileReadMode(peer.mode))||
         typeof peer.publicKey!=='string'||
+        (peer.peerGrantId!==undefined&&!validPeerGrantId(peer.peerGrantId))||
         (peer.tools!==undefined&&(!Array.isArray(peer.tools)||peer.tools.length>64||
           peer.tools.some(name=>typeof name!=='string'||!/^[_a-z0-9]{1,80}$/.test(name))))||
-        (peer.mode===FILE_READ_MODE&&!validFileReadGrant(peer)))deny();
-    if(peer.mode===FILE_READ_MODE){
+        (isFileReadMode(peer.mode)&&!validFileReadGrant(peer)))deny();
+    if(isFileReadMode(peer.mode)){
       try{await assertFileReadRoot(peer);}catch{deny();}
+      if(closed)deny();
+    }
+    if(peer.mode===WINDOWS_FILE_READ_MODE){
+      const state=windowsState(peer);
+      if(await windowsFileAccess.assertCurrent(peer,state.mcp)!==true)deny();
+      assertRuntime(peer,state.mcp);
       if(closed)deny();
     }
     return {...peer,...(peer.tools===undefined?{}:{tools:[...peer.tools]})};
@@ -70,13 +99,13 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   // A tool's readOnlyHint is advisory metadata, not a permission grant. A
   // read-only peer needs a separately approved, local per-tool allowlist too.
   const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
-    peer.mode===FILE_READ_MODE?fileReadToolAllowed(tool,peer):peer.mode==='control'
+    (peer.mode===WINDOWS_FILE_READ_MODE||!WINDOWS_FILE_READ_TOOLS.includes(tool.name))&&(isFileReadMode(peer.mode)?fileReadToolAllowed(tool,peer):peer.mode===WINDOWS_FILE_READ_MODE?validWindowsFileReadGrant(peer)&&WINDOWS_FILE_READ_TOOLS.includes(tool.name)&&tool.annotations?.readOnlyHint===true:peer.mode==='control'
       ?(!peer.tools||peer.tools.includes(tool.name))
       :(Array.isArray(peer.tools)&&peer.tools.includes(tool.name)&&
         READ_SAFE_E2EE_TOOLS.has(tool.name)&&
-        tool.annotations?.readOnlyHint===true)));
+        tool.annotations?.readOnlyHint===true))));
   async function dispatch(request,peer,signal,assertPeer,started,fileRuntime) {
-    const {mcp,runtimeDown,callTimeoutMs=110000}=getRuntimeState();
+    const {mcp,runtimeDown,callTimeoutMs=110000}=runtimeFor(peer);
     if(!mcp||runtimeDown)throw new Error('runtime_unavailable');
     if(signal?.aborted)throw new Error('cancelled');
     // Authentication, catalog and invocation share one monotonic budget.
@@ -89,10 +118,10 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     const deadlineSignal=AbortSignal.any([signal,AbortSignal.timeout(remaining())]);
     const options=()=>({timeout:remaining(),signal:deadlineSignal});
     if(request.params?.requiredFileReadRoot!==undefined&&
-      (peer.mode!==FILE_READ_MODE||request.params.requiredFileReadRoot!==peer.fileRoot))
+      (!isFileReadMode(peer.mode)||request.params.requiredFileReadRoot!==peer.fileRoot))
       throw new Error('encrypted_file_scope_unavailable');
     if(request.params?.requiredFileRuntime!==undefined&&request.params?.requiredFileReadRoot===undefined)deny();
-    if(peer.mode===FILE_READ_MODE){
+    if(isFileReadMode(peer.mode)){
       if(fileRuntime!==mcp)deny();
       if(request.params?.requiredFileReadRoot!==undefined){
         const required=request.params.requiredFileRuntime;
@@ -101,23 +130,41 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       }
       await assertFileReadRuntime(mcp,peer,options());
       await assertPeer();
-      if(getRuntimeState().mcp!==mcp||getRuntimeState().runtimeDown)deny();
+      if(runtimeFor(peer).mcp!==mcp||runtimeFor(peer).runtimeDown)deny();
+    }
+    if(peer.mode===WINDOWS_FILE_READ_MODE){
+      if(fileRuntime!==mcp)deny();
+      if(request.method==='tools/list'){
+        if(!request.params||Object.keys(request.params).length!==0)deny();
+      }else if(request.method==='tools/call'){
+        if(!request.params||Object.keys(request.params).sort().join(',')!=='arguments,name,requiredWindowsFileGrant,requiredWindowsFileRuntime'||
+          request.params.requiredWindowsFileGrant!==peer.fileGrantId||request.params.requiredWindowsFileRuntime!==fileRuntimeId(mcp,peer))deny();
+        assertWindowsFileReadArguments(request.params,peer);
+      }else deny();
     }
     const catalog=await mcp.listTools(undefined,options());
     await assertPeer();
     deadlineSignal.throwIfAborted();
     remaining();
     const tools=(catalog?.tools||[]).filter(tool=>allowed(tool,peer));
+    if(peer.mode===WINDOWS_FILE_READ_MODE){
+      assertRuntime(peer,mcp);
+      if(tools.length!==WINDOWS_FILE_READ_TOOLS.length||!WINDOWS_FILE_READ_TOOLS.every(name=>tools.some(t=>t.name===name)))deny();
+      // Core constructs the encrypted scope receipt, never the relay/catalog.
+      if(request.method==='tools/list')return {tools,windowsFileScope:{mode:WINDOWS_FILE_READ_MODE,version:1,root:peer.fileRoot,grantId:peer.fileGrantId,runtimeId:fileRuntimeId(mcp,peer)}};
+    }
     if(request.method==='tools/list')return {...catalog,tools};
     if(request.method!=='tools/call'||typeof request.params?.name!=='string'||
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
     const params={name:request.params.name,arguments:request.params.arguments};
-    if(peer.mode===FILE_READ_MODE){
+    if(isFileReadMode(peer.mode)){
       assertFileReadArguments(params,peer);
-      if(getRuntimeState().mcp!==mcp||getRuntimeState().runtimeDown)deny();
+      if(runtimeFor(peer).mcp!==mcp||runtimeFor(peer).runtimeDown)deny();
     }
     const budget=options();
-    const result=await (invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget,peer.fingerprint):mcp.callTool(params,budget));
+    // Windows reads must never route through the ordinary agent runtime or
+    // its generic invocation hook, even when both runtimes are available.
+    const result=await (peer.mode===WINDOWS_FILE_READ_MODE?mcp.callTool(params,budget):invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget,peer.fingerprint):mcp.callTool(params,budget));
     deadlineSignal.throwIfAborted();
     remaining();
     return result;
@@ -160,13 +207,30 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     if(packet.chunks===1){
       try{singleRequest=JSON.parse(decode.decode(clear));}catch{ /* full request validated below */ }
       const pull=singleRequest;
+      // Only a verified isolated read recipient can release its own completed
+      // ciphertext. Never remove the executed-call tombstone or active reservation.
+      if(pull?.method==='result/release'){
+        const saved=results.get(id);
+        if(peer.mode!==ISOLATED_FILE_READ_MODE||Object.keys(pull).sort().join(',')!=='method,params'||
+          !pull.params||Object.keys(pull.params).join(',')!=='token'||
+          typeof pull.params.token!=='string'||!saved?.releaseToken||pull.params.token!==saved.releaseToken||
+          saved.policy!==policy||saved.expires<=now()||!executed.has(id)||active.has(id))deny();
+        assertRuntime(peer,saved.fileRuntime);
+        if(results.get(id)!==saved)deny();
+        results.delete(id);buffered-=saved.bytes;
+        const receipt=await sealE2eeMessage({sender:identity,recipient:peer.publicKey,
+          pinnedRecipient:peer.fingerprint,device:deviceId,session:packet.session,call:packet.call,
+          direction:'response',epoch,plaintext:encode.encode(JSON.stringify({released:true})),now:now()});
+        await assertPeer();assertRuntime(peer,saved.fileRuntime);
+        return {packet:receipt[0]};
+      }
       if(pull?.method==='result/pull'){
         if(Object.keys(pull).sort().join(',')!=='method,params'||
             !Number.isSafeInteger(pull.params?.index))deny();
         const saved=results.get(id), selected=saved?.packets[pull.params.index];
         if(!selected||pull.params.index<0)deny();
         if(saved.policy!==policy||results.get(id)!==saved||saved.expires<=now())deny();
-        if(peer.mode===FILE_READ_MODE){const state=getRuntimeState();if(!saved.fileRuntime||state.runtimeDown||state.mcp!==saved.fileRuntime)deny();}
+        if(scoped(peer))assertRuntime(peer,saved.fileRuntime);
         return {packet:selected};
       }
     }
@@ -190,7 +254,9 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     upload.expires=Math.min(upload.expires,packet.expires);
     if(upload.parts.length<upload.chunks)return {accepted:true};
     uploads.delete(id);
-    const responseReserve=lifecycle?LIFECYCLE_RESERVE:RESULT_RESERVE;
+    const isolatedFile=peer.mode===ISOLATED_FILE_READ_MODE;
+    const resultLimit=lifecycle?E2EE_CHUNK_BYTES:isolatedFile?ISOLATED_FILE_RESULT_LIMIT:E2EE_MESSAGE_LIMIT;
+    const responseReserve=lifecycle?LIFECYCLE_RESERVE:isolatedFile?ISOLATED_FILE_RESERVE:RESULT_RESERVE;
     if(executed.size>=callLimit||active.size>=activeLimit||buffered+responseReserve>limit){buffered-=upload.bytes;deny();}
     const reservation=upload.bytes+responseReserve;
     active.set(id,reservation);buffered+=responseReserve;
@@ -199,12 +265,26 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     executed.set(id,now()+TTL+15000);
     try {
       let result;
-      const fileRuntime=peer.mode===FILE_READ_MODE?getRuntimeState().mcp:null;
+      let fileRuntime=scoped(peer)?runtimeFor(peer).mcp:null;
       try {
         const body=new Uint8Array(upload.bytes);let offset=0;
         for(const part of upload.parts){body.set(part,offset);offset+=part.length;}
         const request=JSON.parse(decode.decode(body));
         if(!request||Object.keys(request).some(name=>!['method','params'].includes(name)))deny();
+        // Only a freshly authenticated catalog request can start a private
+        // worker. A result pull or ordinary tool call cannot start one.
+        if(peer.mode===ISOLATED_FILE_READ_MODE&&request.method==='tools/list'&&
+          request.params?.requiredFileRuntime===undefined&&
+          (request.params?.requiredFileReadRoot===undefined||request.params.requiredFileReadRoot===peer.fileRoot)){
+          await assertPeer();
+          const budget=Math.floor((getRuntimeState().callTimeoutMs??110000)-(monotonicNow()-started));
+          if(!Number.isFinite(budget)||budget<=0)throw new Error('runtime_call_deadline_exceeded');
+          const startupSignal=AbortSignal.any([signal,AbortSignal.timeout(budget)]);
+          await fileRuntimeProvider?.ensure(peer,{signal:startupSignal,assertActive:assertPeer});
+          startupSignal.throwIfAborted();
+          await assertPeer();
+          fileRuntime=runtimeFor(peer).mcp;
+        }
         result={result:await dispatch(request,peer,signal,assertPeer,started,fileRuntime),
           ...(request.params?.requiredFileReadRoot!==undefined?{fileReadRoot:peer.fileRoot,fileRuntimeId:fileRuntimeId(fileRuntime,peer)}:{})};
       } catch(error) {
@@ -215,17 +295,22 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       // No authority leaves the endpoint until the fresh post-seal check.
       // Avoid an extra OS-vault process before a purely local encryption step.
       lifetime.signal.throwIfAborted();
-      let plaintext=encode.encode(JSON.stringify(result));
-      if(plaintext.length>(lifecycle?E2EE_CHUNK_BYTES:E2EE_MESSAGE_LIMIT))
+      // The token is inside the authenticated response, after the result.
+      // Old clients ignore it; old agents never advertise it.
+      let releaseToken=isolatedFile&&!result.error&&result.fileReadRoot===peer.fileRoot?randomUUID():undefined;
+      let plaintext=encode.encode(JSON.stringify({...result,...(releaseToken?{releaseToken}:{})}));
+      if(plaintext.length>resultLimit){
+        releaseToken=undefined;
         plaintext=encode.encode(JSON.stringify({error:{message:'e2ee_result_too_large'}}));
+      }
       const packets=await sealE2eeMessage({sender:identity,recipient:peer.publicKey,
         pinnedRecipient:peer.fingerprint,device:deviceId,session:packet.session,call:packet.call,
         direction:'response',epoch,plaintext,now:now()});
       await assertPeer({allowCancelled});
-      if(peer.mode===FILE_READ_MODE){const state=getRuntimeState();if(!fileRuntime||state.runtimeDown||state.mcp!==fileRuntime)deny();}
+      if(scoped(peer))assertRuntime(peer,fileRuntime);
       const bytes=encode.encode(JSON.stringify(packets)).length;
       if(bytes>responseReserve)deny();
-      results.set(id,{packets,bytes,policy,fileRuntime,expires:now()+TTL});buffered+=bytes;
+      results.set(id,{packets,bytes,policy,fileRuntime,releaseToken,expires:now()+TTL});buffered+=bytes;
       return {packet:packets[0]};
     } finally {
       if(active.delete(id)){buffered-=reservation;if(!closed)executed.set(id,now()+TTL+15000);}

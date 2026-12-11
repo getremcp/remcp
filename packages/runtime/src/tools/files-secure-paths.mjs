@@ -6,6 +6,7 @@ import { constants, createReadStream } from 'node:fs';
 import { access, chmod, chown, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { liveConfig, runtimeConfig } from '../config.mjs';
+import {assertIsolatedBinding} from './isolated-file-binding.mjs';
 import { documentKind, readDocxText, readPdfText } from '../documents.mjs';
 import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
@@ -105,6 +106,13 @@ export async function secureAllowedRoot(root) {
   }
 }
 
+export async function assertIsolatedDescriptor(absolute,handle,expected){
+  const roots=runtimeConfig.allowedRoots;
+  if(roots.length!==1)fail('Isolated file binding unavailable');
+  const root=await secureAllowedRoot(roots[0]);
+  return assertIsolatedBinding(absolute,handle,roots[0],root.handle,expected);
+}
+
 export async function cloneDirectory(directory) {
   const handle = await open(`${directory.anchor}/.`, DIRECTORY_READ_NOFOLLOW);
   return {
@@ -119,7 +127,7 @@ export async function openConfinedDirectoryPath(absolute, create) {
   const root = runtimeConfig.allowedRoots.find(candidate => isInsideRoot(absolute, candidate));
   if (!root) return null;
   const relative = path.relative(root, absolute);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return null;
+  if (relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative)) return null;
   const rootDirectory = await secureAllowedRoot(root);
   const directories = [];
   let current = rootDirectory.anchor;
@@ -309,12 +317,26 @@ export function warnOnHardlink(label, info) {
   console.warn(`ReMCP runtime: ${label} has ${info.nlink} hard links, so the same file is reachable from outside the allowed roots`);
 }
 
+// Isolated file grants are stricter than the ordinary allowed-root guardrail.
+export function assertIsolatedLinkCount(info){
+  if(info.isFile()&&info.nlink!==1)fail('Multiply linked files are unavailable to isolated file grants');
+}
+export const ISOLATED_FILE_CONTENT_LIMIT=8*1024*1024;
+export function assertIsolatedContentFile(info){
+  assertIsolatedLinkCount(info);
+  if(!Number.isSafeInteger(info.size)||info.size<0||info.size>ISOLATED_FILE_CONTENT_LIMIT)
+    fail('File exceeds the isolated 8 MiB content limit');
+}
 export async function openRegularFileAtPath(absolute, flags, label = absolute, options = {}) {
   const opened = await openEntryAtPath(absolute, flags, options);
   try {
     const info = assertRegularFile(await opened.handle.stat(), label);
-    warnOnHardlink(label, info);
-    return { handle: opened.handle, info, close: opened.close };
+    let isolatedSnapshot;
+    if(options.isolatedFiles===true){
+      assertIsolatedContentFile(info);
+      isolatedSnapshot=await assertIsolatedDescriptor(absolute,opened.handle);
+    }else warnOnHardlink(label, info);
+    return { handle: opened.handle, info, close: opened.close, isolatedSnapshot };
   } catch (error) {
     await opened.close().catch(() => {});
     throw error;
@@ -327,8 +349,8 @@ export async function openRegularFile(absolute, flags = READ_NOFOLLOW) {
 
 // Only explicit file reads opt in. Other callers may use O_RDONLY before
 // chmod/chown, so read-only descriptor flags alone are not authorization.
-export async function openReadRegularFile(absolute) {
-  return openRegularFileAtPath(absolute, READ_NOFOLLOW_NONBLOCK, absolute, { allowParentAlias:true });
+export async function openReadRegularFile(absolute, {isolatedFiles=false}={}) {
+  return openRegularFileAtPath(absolute, READ_NOFOLLOW_NONBLOCK, absolute, { allowParentAlias:true, isolatedFiles });
 }
 
 async function openLinuxDirectoryAnchor(absolute, options = {}) {
@@ -426,9 +448,9 @@ export async function assertSnapshotEof(handle, size) {
   if (bytesRead !== 0) fail('File changed or has non-snapshot size metadata');
 }
 
-export async function readRegularBuffer(absolute, maxBytes = MAX_INLINE_FILE_BYTES, { allowParentAlias = true, signal = null } = {}) {
+export async function readRegularBuffer(absolute, maxBytes = MAX_INLINE_FILE_BYTES, { allowParentAlias = true, signal = null, isolatedFiles=false } = {}) {
   throwIfCancelled(signal);
-  const opened = await (allowParentAlias ? openReadRegularFile(absolute) : openRegularFile(absolute, READ_NOFOLLOW_NONBLOCK));
+  const opened = await (allowParentAlias ? openReadRegularFile(absolute,{isolatedFiles}) : openRegularFileAtPath(absolute, READ_NOFOLLOW_NONBLOCK, absolute,{isolatedFiles}));
   const { handle, info } = opened;
   try {
     throwIfCancelled(signal);
@@ -446,6 +468,8 @@ export async function readRegularBuffer(absolute, maxBytes = MAX_INLINE_FILE_BYT
     await assertSnapshotEof(handle, info.size);
     throwIfCancelled(signal);
     const after = await handle.stat();
+    throwIfCancelled(signal);
+    if(isolatedFiles){assertIsolatedContentFile(after);await assertIsolatedDescriptor(absolute,handle,opened.isolatedSnapshot);}
     throwIfCancelled(signal);
     if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
       fail('File changed during inline read');

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { home, linuxServiceFile, linuxServiceLauncherFile } from './env.mjs';
 import { replaceFileAtomically } from './atomic-file.mjs';
 import { promoteLinuxUnit, sameUnitIdentity } from './linux-unit-promotion.mjs';
-import { resolvedCliScript, shellQuote, quoteSystemd } from './service-paths.mjs';
+import { resolvedCliScript, shellQuote, quoteSystemd, cliPathBlockStart as linuxCliPathBlockStart, cliPathBlockEnd as linuxCliPathBlockEnd, managedCliPathBlock as linuxCliPathBlock, legacyCliPathBlock } from './service-paths.mjs';
 
 export const linuxSystemServiceFile = '/etc/systemd/system/remcp-agent.service';
 
@@ -362,13 +362,7 @@ export function linuxCliShimText(cliPath, nodePath) {
     + '\nexport PATH\nexec ' + shellQuote(nodePath) + ' ' + shellQuote(entry) + ' "$@"\n';
 }
 
-const linuxCliPathBlockStart = '# >>> ReMCP CLI PATH >>>';
-const linuxCliPathBlockEnd = '# <<< ReMCP CLI PATH <<<';
-const linuxCliPathBlock = [linuxCliPathBlockStart,
-    'case ":$PATH:" in',
-    '  *":$HOME/.local/bin:"*) ;;',
-    '  *) export PATH="$HOME/.local/bin:$PATH" ;;',
-    'esac', linuxCliPathBlockEnd].join('\n');
+const linuxCliProfiles = ['.bashrc', '.profile', '.bash_profile', '.bash_login', '.zshrc', '.zprofile'];
 
 // Put the managed command before NVM's global bins after the shell's normal
 // startup logic. This updates only the owning user's shell profiles, never
@@ -376,7 +370,7 @@ const linuxCliPathBlock = [linuxCliPathBlockStart,
 export function ensureLinuxCliInShellPath(homeDir = home) {
   if (process.platform !== 'linux' || process.getuid?.() === 0) return;
   const block = linuxCliPathBlock;
-  for (const basename of ['.bashrc', '.profile']) {
+  for (const basename of linuxCliProfiles) {
     const profile = path.join(homeDir, basename);
     let current = '';
     let mode = 0o600;
@@ -387,7 +381,7 @@ export function ensureLinuxCliInShellPath(homeDir = home) {
       mode = stat.mode & 0o777;
       current = fs.readFileSync(profile, 'utf8');
     } catch (error) {
-      if (error?.code !== 'ENOENT') continue;
+      if (error?.code !== 'ENOENT' || !['.bashrc', '.profile'].includes(basename)) continue;
     }
     const start = current.indexOf(linuxCliPathBlockStart);
     const end = start >= 0 ? current.indexOf(linuxCliPathBlockEnd, start) : -1;
@@ -397,10 +391,7 @@ export function ensureLinuxCliInShellPath(homeDir = home) {
       ? current.slice(0, start) + block + current.slice(end + linuxCliPathBlockEnd.length)
       : current + (current && !current.endsWith('\n') ? '\n' : '') + '\n' + block + '\n';
     if (replacement === current) continue;
-    const temporary = profile + '.' + process.pid + '.tmp';
-    fs.writeFileSync(temporary, replacement, { mode, flag:'wx' });
-    try { fs.renameSync(temporary, profile); }
-    catch (error) { fs.unlinkSync(temporary); throw error; }
+    replaceFileAtomically(profile, replacement, { mode });
   }
 }
 
@@ -444,16 +435,17 @@ export function removeLinuxCliCommand({homeDir = home, uid = process.getuid?.(),
         lines[6].startsWith('exec ') && lines[6].endsWith(' "$@"')) fs.unlinkSync(destination);
   }
   if (uid === 0) return;
-  for (const basename of ['.bashrc', '.profile']) {
+  for (const basename of linuxCliProfiles) {
     const file = path.join(homeDir, basename);
     const current = ownedText(file);
     if (current === null) continue;
     // Remove exact, complete generated blocks only, preserving unrelated bytes.
     const lines = current.split('\n');
-    const block = linuxCliPathBlock.split('\n');
+    const blocks = [linuxCliPathBlock, legacyCliPathBlock].map(block => block.split('\n'));
     const kept = [];
     for (let i = 0; i < lines.length;) {
-      if (block.every((line, offset) => lines[i + offset] === line)) i += block.length;
+      const block = blocks.find(candidate => candidate.every((line, offset) => lines[i + offset] === line));
+      if (block) i += block.length;
       else kept.push(lines[i++]);
     }
     const next = kept.join('\n');

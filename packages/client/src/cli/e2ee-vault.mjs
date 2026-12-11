@@ -91,6 +91,55 @@ async function dpapi(request) {
     ['-NoLogo','-NoProfile','-NonInteractive','-Command',dpapiScript],JSON.stringify(request));
   if(result.code!==0||!result.output)throw unavailable();return result.output;
 }
+// Only authorization metadata is retained. Ciphertext is re-read from an
+// independently opened bounded file at every lookup, never a TTL/stat cache.
+// This is not a monotonic rollback counter or a same-user sandbox.
+function windowsAuthorizationReader({directory,file,account}){
+  let cached=null,tail=Promise.resolve();
+  const stamp=s=>[s.dev,s.ino,s.birthtimeNs,s.size,s.mtimeNs,s.ctimeNs].map(String).join(':');
+  const directoryStamp=async()=>{
+    const s=await fs.lstat(directory,{bigint:true});
+    if(!s.isDirectory()||s.isSymbolicLink())throw unavailable();
+    return JSON.stringify([await fs.realpath(directory),String(s.dev),String(s.ino),String(s.birthtimeNs)]);
+  };
+  const snapshot=async()=>{
+    const dir=await directoryStamp(),before=await fs.lstat(file,{bigint:true});
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size<1n||before.size>BigInt(LIMIT))throw unavailable();
+    const h=await fs.open(file,'r');try{
+      const first=await h.stat({bigint:true});if(stamp(first)!==stamp(before))throw unavailable();
+      const bytes=Buffer.alloc(Number(first.size)+1);let n=0;
+      while(n<bytes.length){const part=await h.read(bytes,n,bytes.length-n,n);if(!part.bytesRead)break;n+=part.bytesRead;}
+      if(n!==Number(first.size)||stamp(await h.stat({bigint:true}))!==stamp(first)||stamp(await fs.lstat(file,{bigint:true}))!==stamp(first)||await directoryStamp()!==dir)throw unavailable();
+      const cipher=bytes.subarray(0,n).toString('utf8');
+      if(/[^A-Za-z0-9+/=]/.test(cipher)||Buffer.from(cipher,'base64').toString('base64')!==cipher)throw unavailable();
+      return {cipher,dir};
+    }finally{await h.close();}
+  };
+  const matches=(a,b)=>a?.cipher===b.cipher&&a.dir===b.dir;
+  const project=r=>{
+    if(!r||typeof r.deviceId!=='string'||typeof r.pairing!=='string'||typeof r.identity?.publicKey!=='string'||!Array.isArray(r.peers)||r.peers.length>32)throw unavailable();
+    const peers=r.peers.map(p=>{
+      if(!p||typeof p.fingerprint!=='string'||typeof p.publicKey!=='string'||typeof p.mode!=='string')throw unavailable();
+      return {fingerprint:p.fingerprint,publicKey:p.publicKey,mode:p.mode,
+        ...(p.tools===undefined?{}:{tools:Array.isArray(p.tools)?p.tools.map(t=>typeof t==='string'?t:null):null}),
+        ...(typeof p.fileRoot==='string'?{fileRoot:p.fileRoot}:{}),
+        ...(typeof p.fileRootIdentity==='string'?{fileRootIdentity:p.fileRootIdentity}:{}),
+        ...(typeof p.fileGrantId==='string'?{fileGrantId:p.fileGrantId}:{}),
+        ...(typeof p.label==='string'?{label:p.label}:{})};
+    });
+    if(new Set(peers.map(p=>p.fingerprint)).size!==peers.length)throw unavailable();
+    return {deviceId:r.deviceId,pairing:r.pairing,identity:{publicKey:r.identity.publicKey},peers};
+  };
+  return ()=>{
+    const job=tail.then(async()=>{try{
+      const first=await snapshot();
+      const metadata=matches(cached,first)?cached.metadata:project(JSON.parse(await dpapi({operation:'open',account,ciphertext:first.cipher})));
+      if(!matches(first,await snapshot()))throw unavailable();
+      cached={...first,metadata};return structuredClone(metadata);
+    }catch(error){cached=null;if(error.code==='ENOENT')return null;throw unavailable();}});
+    tail=job.catch(()=>{});return job;
+  };
+}
 export function createE2eeVault({directory=configDir,profile='device'}={}) {
   if(!['device','client'].includes(profile))throw new Error('Invalid E2EE vault profile');
   const account=createHash('sha256').update(path.resolve(directory)+':'+profile).digest('hex');
@@ -155,5 +204,5 @@ export function createE2eeVault({directory=configDir,profile='device'}={}) {
     else throw unavailable();
     if(result.code!==0&&result.code!==44&&result.code!==1)throw unavailable();
   }
-  return {read,write,remove};
+  return {read,write,remove,...(process.platform==='win32'&&profile==='device'?{readAuthorization:windowsAuthorizationReader({directory,file,account})}:{})};
 }

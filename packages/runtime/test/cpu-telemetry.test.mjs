@@ -58,3 +58,22 @@ test('Windows probe startup does not run if CPU sample fails', async () => {
     () => { invoked = true; return null; }), /cpu sampling failed/);
   assert.equal(invoked, false);
 });
+test('concurrent system observations share in-flight work, not completed data',async()=>{
+ const {singleFlightObservation}=await import('../src/tools/cpu-telemetry.mjs');
+ let calls=0,resolve;
+ const sample=singleFlightObservation(()=>{calls++;return new Promise(r=>{resolve=r;});});
+ const a=sample(),b=sample();
+ await Promise.resolve();
+ assert.equal(calls,1);
+ resolve({sample:1});
+ assert.deepEqual(await a,await b);
+ const c=sample();await Promise.resolve();assert.equal(calls,2);
+ resolve({sample:2});assert.deepEqual(await c,{sample:2});
+});
+test('failed observation releases the shared gate',async()=>{
+ const {singleFlightObservation}=await import('../src/tools/cpu-telemetry.mjs');
+ let calls=0;
+ const sample=singleFlightObservation(async()=>{if(++calls===1)throw new Error('failed');return 2;});
+ await assert.rejects(sample(),/failed/);
+ assert.equal(await sample(),2);
+});

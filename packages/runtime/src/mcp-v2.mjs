@@ -21,13 +21,20 @@ function toolConfig(definition, fromJsonSchema) {
   };
 }
 
-export async function startRuntimeMcpServer({ version, instructions, onError = () => {} } = {}) {
+const isolatedNames=new Set(['get_runtime_info','list_directory','read_file','read_binary','get_file_info','hash_file']);
+export async function startRuntimeMcpServer({ version, instructions, onError = () => {}, isolatedFiles = false } = {}) {
   const [{ McpServer, fromJsonSchema }, { serveStdio }] = await Promise.all([
     import('@modelcontextprotocol/server'),
     import('@modelcontextprotocol/server/stdio'),
   ]);
 
-  const initial = await supportedRuntimeToolDefinitions();
+  const definitions=isolatedFiles?toolDefinitions.filter(tool=>isolatedNames.has(tool.name)).map(tool=>
+    tool.name==='list_directory'?{...tool,inputSchema:{...tool.inputSchema,properties:{...tool.inputSchema.properties,
+      format:{type:'string',enum:['json','json-page'],description:'Typed one-level listing, optionally snapshot-bound pages.'},
+      cursor:{type:'string',description:'Cursor returned by a previous json-page result for this directory.'}}}}:tool
+  ):[...toolDefinitions,...extendedToolDefinitions];
+  if(isolatedFiles&&(definitions.length!==isolatedNames.size||definitions.some(tool=>tool.annotations?.readOnlyHint!==true)))throw Error('Invalid isolated file worker catalog');
+  const initial = isolatedFiles?{core:definitions,extended:[]}:await supportedRuntimeToolDefinitions();
   const initiallySupported = new Set([...initial.core, ...initial.extended].map(tool => tool.name));
   let activeServer = null;
   let capabilityTimer = null;
@@ -40,7 +47,7 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
       {
         capabilities: {
           tools: { listChanged: true },
-          experimental: { 'remcp/telemetry': { version: 1, optOut: true }, 'remcp/native-control-peer': { version: 1 } },
+          experimental: isolatedFiles?{'remcp/isolated-file-read':{version:1}}:{ 'remcp/telemetry': { version: 1, optOut: true }, 'remcp/native-control-peer': { version: 1 } },
         },
         instructions,
         cacheHints: {
@@ -52,11 +59,11 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
     activeServer = server;
 
     const registrations = new Map();
-    for (const definition of [...toolDefinitions, ...extendedToolDefinitions]) {
+    for (const definition of definitions) {
       const registered = server.registerTool(
         definition.name,
         toolConfig(definition, fromJsonSchema),
-        async (args, context) => invokeTool(definition.name, args || {}, { signal: context?.mcpReq?.signal, nativeIce:context?.mcpReq?._meta?.['remcp/native-ice'], nativeControlPeer:context?.mcpReq?._meta?.['remcp/native-control-peer'], maintenanceApproval:context?.mcpReq?._meta?.['remcp/maintenance-approved']===true }),
+        async (args, context) => invokeTool(definition.name, args || {}, { signal: context?.mcpReq?.signal, nativeIce:context?.mcpReq?._meta?.['remcp/native-ice'], nativeControlPeer:context?.mcpReq?._meta?.['remcp/native-control-peer'], maintenanceApproval:context?.mcpReq?._meta?.['remcp/maintenance-approved']===true,isolatedFiles }),
       );
       registrations.set(definition.name, registered);
        if (!initiallySupported.has(definition.name)) registered.disable();
@@ -64,14 +71,14 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
     }
 
     let lastSupported = initiallySupported;
-    capabilityTimer = setInterval(async () => {
+    if(!isolatedFiles)capabilityTimer = setInterval(async () => {
       if (closed || capabilityPollRunning) return;
       capabilityPollRunning = true;
       try {
         const updated = await supportedRuntimeToolDefinitions();
         const next = new Set([...updated.core, ...updated.extended].map(tool => tool.name));
         let changed = false;
-        for (const definition of [...toolDefinitions, ...extendedToolDefinitions]) {
+        for (const definition of definitions) {
           const before = lastSupported.has(definition.name);
           const after = next.has(definition.name);
           if (before === after) continue;
@@ -93,7 +100,7 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
         capabilityPollRunning = false;
       }
     }, pollIntervalMs());
-    capabilityTimer.unref?.();
+    capabilityTimer?.unref?.();
 
     return server;
   }, {

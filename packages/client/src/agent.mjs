@@ -11,9 +11,12 @@ import { createAgentUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './agent-upda
 import { nextFleetManifestDelayMs } from './agent-update-rollout.mjs';
 import { createAgentResponder } from './agent-responder.mjs';
 import { createAgentE2eeEndpoint } from './agent-e2ee-endpoint.mjs';
+import {createIsolatedFileRuntimePool} from './agent-e2ee-file-runtime.mjs';
 import {callAgentRuntimeTool} from './agent-media-ice.mjs';
 import {desktopMediaEnvironment} from './cli/desktop-media-install.mjs';
 import { prepareAgentE2eeProfile } from './cli/e2ee-automatic.mjs';
+import { bindWindowsFileAccess } from './cli/e2ee-identity.mjs';
+import {prepareLocalWindowsFileAccess} from './cli/windows-file-read/startup.mjs';
 import {startNativeE2eeEnrollment} from './cli/e2ee-native-enrollment.mjs';
 import {startLocalE2eeApprovalServer} from './cli/e2ee-local-approval.mjs';
 import { assertAgentE2eeAdmission, createAgentRelayConnection } from './agent-relay-connection.mjs';
@@ -32,7 +35,7 @@ const RUNTIME_RESTART_MAX_MS = 30_000;
 // timeout while the device keeps working invisibly.
 const CALL_TIMEOUT_MARGIN_MS = 10_000;
 
-export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfile}={}) {
+export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfile,prepareWindowsFileAccess=prepareLocalWindowsFileAccess}={}) {
   // Isolated transport tests inject a null E2EE profile without ever touching
   // the signed-in owner's OS vault. A mandatory E2EE policy is still checked
   // below and cannot be bypassed by this dependency injection.
@@ -41,7 +44,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   const deviceToken = String(options.deviceToken || '');
   const deviceId = String(options.deviceId || '');
   if (!serverUrl || !deviceToken || !deviceId) throw new Error('serverUrl, deviceToken and deviceId are required');
-  if(typeof prepareE2eeProfile!=='function')throw new TypeError('Invalid E2EE provider');
+  if(typeof prepareE2eeProfile!=='function'||prepareWindowsFileAccess!==null&&typeof prepareWindowsFileAccess!=='function')throw new TypeError('Invalid E2EE provider');
   let e2eeProfile = null;
   let startupReady = false;
   const deviceName = String(options.deviceName || os.hostname());
@@ -75,6 +78,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   // transport is watched and the runtime is restarted with backoff.
   let mcp = null;
   let e2eeEndpoint = null;
+  let windowsFileAccess = null;
   let localE2eeApproval = null;
   let nativeE2eeApproval = null;
   let clearReconnect = () => {};
@@ -83,6 +87,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
   let runtimeRestartDelay = RUNTIME_RESTART_BASE_MS;
   let runtimeRestartTimer = null;
   let stopPromise = null;
+  const isolatedFiles=createIsolatedFileRuntimePool({getMainRuntime:()=>({mcp,runtimeDown:runtimeDown||stopping,entry:runtimeEntry,callTimeoutMs}),getPeer:fingerprint=>e2eeProfile?.getPeer(fingerprint)});
 
   function runtimeEnv() {
     // The SDK's stdio transport does not inherit the environment by default; spreading
@@ -114,6 +119,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     runtimeDown = true;
     const previous = mcp;
     mcp = null;
+    await isolatedFiles.reset();
     if (previous) await previous.close().catch(error => console.error('Runtime cleanup failed:', error.message));
     if (stopping) return;
     try { runtimeEntry = localRuntimeEntry(options.runtime); }
@@ -306,6 +312,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     process.removeListener('SIGTERM', onSignal);
     nativeE2eeApproval?.close();
     e2eeEndpoint?.close();
+    try{windowsFileAccess?.close();}catch{console.error('Windows file provider cleanup failed.');}
     clearTimeout(runtimeRestartTimer);
     runtimeCapabilities.clearRetry();
     clearReconnect();
@@ -316,7 +323,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     if (recurringUpdateTimer) clearInterval(recurringUpdateTimer);
     for (const controller of inFlight.values()) controller.abort();
     activeSocket?.terminate();
-    stopPromise = Promise.allSettled([mcp?.close(), transport?.close(), localE2eeApproval?.close()]).then(results => {
+    stopPromise = Promise.allSettled([mcp?.close(), transport?.close(), localE2eeApproval?.close(),isolatedFiles.close()]).then(results => {
       for (const result of results) if (result.status === 'rejected') console.error('Agent cleanup failed:', result.reason?.message || 'unknown error');
     });
     return stopPromise;
@@ -331,6 +338,16 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     e2eeProfile = await prepareE2eeProfile(options);
     if (stopping) throw new Error('Agent stopped during startup');
     assertAgentE2eeAdmission(process.env, options.requireE2ee, Boolean(e2eeProfile));
+    // Only a trusted local factory can install a provider; never load one from
+    // remote configuration or from a peer record. A valid local grant is required.
+    if(e2eeProfile&&prepareWindowsFileAccess&&process.platform==='win32'&&process.arch==='x64'){
+      const provider=await prepareWindowsFileAccess(options,e2eeProfile);
+      if(provider){
+        try{if(stopping)throw new Error('Agent stopped during startup');windowsFileAccess=bindWindowsFileAccess(options,e2eeProfile,provider);}
+        catch(error){provider.close?.();throw error;}
+      }
+    }
+
     try {
       runtimeEntry = localRuntimeEntry(options.runtime);
     } catch (error) {
@@ -339,7 +356,8 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
       console.error(`${runtimeError} The agent keeps running and retries; remcp update reinstalls the runtime.`);
     }
     e2eeEndpoint = e2eeProfile ? createAgentE2eeEndpoint({
-      ...e2eeProfile, deviceId,
+      ...e2eeProfile, deviceId,getPeer:windowsFileAccess?.getPeer??e2eeProfile.getPeer,
+      fileRuntimeProvider:isolatedFiles,windowsFileAccess:windowsFileAccess?.access,
       invokeRuntimeTool:(mcp,params,options,encryptedPeer)=>callAgentRuntimeTool({mcp,params,options,serverUrl,deviceToken,encrypted:true,encryptedPeer}),
       getRuntimeState: () => ({ mcp, runtimeDown, callTimeoutMs }),
     }) : null;

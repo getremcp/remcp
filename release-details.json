@@ -1,10 +1,16 @@
 {
-  "version": "0.2.290",
-  "title": "Bound dependency-free content search reads and report incomplete coverage.",
+  "version": "0.2.291",
+  "title": "Owner-approved isolated Linux and Windows x64 encrypted file browsing (read-only candidates).",
   "changes": [
-    "Report the count of eligible files skipped by the 2 MiB fallback limit without hiding smaller-file matches or affecting file-name search.",
-    "Read only the admitted file descriptor, with an explicit byte cap and one-byte overflow probe, including files that grow after admission.",
-    "Preserve exact-limit and short-read files, cancellation, descriptor identity, and existing search policy.",
-    "Stabilize the late-mutation deduplication regression fixture without changing production timeouts or mutation replay behavior."
+    "Add a dedicated bounded runtime with explicit local read-only approval and no fallback to the ordinary file transport.",
+    "Verify device and runtime identity, absolute paths and encrypted file contents; reject replaced roots, revoked grants and stale sessions.",
+    "Revalidate isolated Linux file descriptors, current paths and mount IDs before and after reads; reject detected directory replacement and nested mounts while preserving literal dot-prefixed names.",
+    "Refuse ambiguous bidirectional/control characters, malformed Unicode and overlong UTF-8 names in encrypted Linux paths and directory entries; preserve literal ordinary names.",
+    "Add typed directory entries and snapshot-bound 15-entry pages; scan at most 4096 entries and mark incomplete results.",
+    "Release acknowledged isolated Linux encrypted results without releasing execution history; verify four simultaneous 8 MiB downloads under the existing aggregate buffer limit.",
+    "Refuse multiply linked files and enforce an 8 MiB content limit, bounded text listings and safe filenames in the isolated grant; preserve legacy confined runtime compatibility. macOS/Windows ARM64 encrypted file providers and encrypted write operations are not included.",
+    "Bind Windows ACL worker decisions to fresh request IDs; reject stale or malformed replies without reusing authorization.",
+    "Add a dedicated source-only Windows x64 NTFS read provider with interactive local approval, DPAPI/HKCU grant validation, ACL admission checks, scoped browser navigation and verified downloads. No automatic enrollment or write access.",
+    "Unify installer and device-pairing QR rendering through the existing uqr dependency, with terminal-size checks, safe Apple Terminal and legacy-console rendering, and local dashboard SVG export."
   ]
 }

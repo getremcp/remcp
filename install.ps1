@@ -291,7 +291,6 @@ function Get-ReMCPExistingPairing {
             ![string]::IsNullOrWhiteSpace([string]$config.deviceToken))
   } catch { return $false }
 }
-
 # Stop only through the authenticated user supervisor. A filename or command-line
 # substring is not proof of process ownership. Locked files must refuse the swap.
 function Stop-ReMCPRuntimeProcesses {
@@ -427,7 +426,6 @@ if (!(Test-ReMCPRelease -Directory $runtimeDir -Release $release)) {
     Initialize-ReMCPStage -Destination $staged -Release $release
   }
   if ($priorRecoveryBackup) { Write-Warning 'A previous ReMCP rollback is present. This upgrade will preserve it unchanged.' }
-
   # Only stop a running agent after the complete replacement has downloaded, installed and passed
   # verification. The offline window is therefore just two local directory moves.
   try { Invoke-ReMCPLegacyTask -Action End } catch {}
@@ -491,7 +489,12 @@ if ($pairingExit -ne 0) {
   if ($swapped -and (Test-Path -LiteralPath $attemptSnapshot -PathType Container)) { Restore-ReMCPBackup -Snapshot $attemptSnapshot | Out-Null }
   throw "ReMCP pairing failed with exit code $pairingExit."
 }
-
 if ($priorRecoveryBackup) { Write-Warning 'Preserved the earlier rollback and this upgrade recovery snapshot for safe inspection.' }
 else { Remove-Item -LiteralPath $attemptSnapshot -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("ReMCP {0} is ready." -f [string]$release.cliVersion)
+# QR is optional; print the URL and preserve the verified installer exit status.
+Write-Host 'Dashboard: https://remcp.site/app'
+try {
+  & $node $cliEntry dashboard-qr
+  if ($LASTEXITCODE -ne 0) { throw 'Optional QR renderer failed.' }
+} catch { Write-Host 'Open https://remcp.site/app to view your dashboard.' } finally { $global:LASTEXITCODE = $pairingExit }

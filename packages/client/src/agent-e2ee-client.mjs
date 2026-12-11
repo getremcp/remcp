@@ -61,6 +61,19 @@ export function createE2eeDeviceClient({identity,deviceId,pinnedDevice,describe,
       fileRuntimeId=result.fileRuntimeId;
     }
     if(!Object.hasOwn(result,'result'))throw new Error('e2ee_response_invalid');
+    if(result.releaseToken!==undefined){
+      if(requiredFileReadRoot===undefined||typeof result.releaseToken!=='string'||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(result.releaseToken))
+        throw new Error('e2ee_response_invalid');
+      const ack=(await dispatch(await sealE2eePacket({...common,
+        plaintext:JSON.stringify({method:'result/release',params:{token:result.releaseToken}})}),{signal}))?.packet;
+      if(ack?.chunk!==0||ack.chunks!==1)throw new Error('e2ee_response_invalid');
+      const clear=await openE2eePacket({receiver:identity,sender:descriptor.publicKey,pinnedSender:pinnedDevice,
+        device:deviceId,epoch:descriptor.epoch,session,call,direction:'response',packet:ack,replay});
+      const receipt=JSON.parse(decode.decode(clear));
+      if(receipt?.released!==true||Object.keys(receipt).join(',')!=='released')throw new Error('e2ee_response_invalid');
+      signal?.throwIfAborted();
+    }
     return result.result;
   }
   return Object.freeze({listTools:options=>request('tools/list',{},options),

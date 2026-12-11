@@ -49,6 +49,11 @@ jobs:
           REMCP_LIVE_INSTALLED_APPS: "1"
         run: node --import ./packages/runtime/test/setup.mjs --test ./packages/runtime/test/installed-apps-live.test.mjs
       - run: npm audit --omit=dev
+      - name: Verify npm tarball reproducibility under umask 022 and 077
+        run: |
+          set -Eeuo pipefail
+          node scripts/public-npm-package-modes.mjs --normalize
+          node scripts/public-npm-package-modes.mjs --verify
       - name: Inspect the exact npm package contents
         run: |
           npm pack --workspace packages/runtime --dry-run
@@ -185,6 +190,11 @@ jobs:
           NODE
           test "$(node -p "require('./packages/runtime/package.json').repository.url")" = 'git+https://github.com/getremcp/remcp.git'
           test "$(node -p "require('./packages/client/package.json').repository.url")" = 'git+https://github.com/getremcp/remcp.git'
+      - name: Verify normalized provenance-ready npm packages
+        run: |
+          set -Eeuo pipefail
+          node scripts/public-npm-package-modes.mjs --normalize
+          node scripts/public-npm-package-modes.mjs --verify
       # Trusted publishing: npm exchanges the workflow's GitHub OIDC token for a
       # short-lived credential, so no NPM_TOKEN secret and no one-time password are
       # involved. Configure it once per package on npmjs.com:
@@ -634,6 +644,11 @@ jobs:
             fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
           }
           NODE
+      - name: Verify normalized repair packages
+        run: |
+          set -Eeuo pipefail
+          node scripts/public-npm-package-modes.mjs --normalize
+          node scripts/public-npm-package-modes.mjs --verify
       - name: Publish missing npm packages
         shell: bash
         env:

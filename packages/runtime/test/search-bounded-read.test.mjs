@@ -49,3 +49,67 @@ test('cancellation during an in-flight read stops further requests', async () =>
   assert.equal(await readBoundedSearchFile(file, () => calls.length > 0), undefined);
   assert.equal(calls.length, 1);
 });
+
+test('short reads reuse bounded chunks instead of allocating per read', async () => {
+  const data = Buffer.alloc(1024, 97);
+  const { file, calls } = fixture(data, data.length, 1);
+  const read = file.handle.read;
+  const buffers = new Set();
+  file.handle.read = async (buffer, ...args) => {
+    buffers.add(buffer);
+    return read(buffer, ...args);
+  };
+  assert.deepEqual(await readBoundedSearchFile(file), data);
+  assert.equal(calls.length, data.length + 1);
+  assert.equal(buffers.size, 1);
+  assert.equal([...buffers].reduce((sum, buffer) => sum + buffer.length, 0), data.length + 1);
+});
+
+test('growth with short reads retains bounded allocations and correct bytes', async () => {
+  const data = Buffer.alloc(130000, 98);
+  const { file, calls } = fixture(data, 1, 13);
+  const read = file.handle.read;
+  const buffers = new Set();
+  file.handle.read = async (buffer, ...args) => {
+    buffers.add(buffer);
+    return read(buffer, ...args);
+  };
+  assert.deepEqual(await readBoundedSearchFile(file), data);
+  assert.ok(calls.length > 9000);
+  assert.ok(buffers.size <= 3);
+  assert.ok([...buffers].reduce((sum, buffer) => sum + buffer.length, 0) <= data.length + 65536);
+});
+
+
+test('exact limit with stale admission returns only initialized bytes and retains the overflow probe', async () => {
+  const data = Buffer.alloc(limit, 120);
+  data[0] = 65;
+  data[data.length - 1] = 90;
+  const { file, calls } = fixture(data, 0, 509);
+  const read = file.handle.read;
+  const buffers = new Set();
+  file.handle.read = async (buffer, ...args) => {
+    buffers.add(buffer);
+    return read(buffer, ...args);
+  };
+  assert.deepEqual(await readBoundedSearchFile(file), data);
+  assert.equal(calls.at(-1).position, limit);
+  assert.equal(calls.at(-1).length, 1);
+  assert.equal([...buffers].reduce((sum, buffer) => sum + buffer.length, 0), limit + 1);
+  assert.ok(calls.every(({ position, length }) => length > 0 && length <= 65536 && position + length <= limit + 1));
+});
+
+test('shrinking or empty files never expose unused bytes from a partially filled chunk', async () => {
+  for (const data of [Buffer.alloc(0), Buffer.from('shortened')]) {
+    const { file, calls } = fixture(data, 65536, 2);
+    assert.deepEqual(await readBoundedSearchFile(file), data);
+    assert.equal(calls.at(-1).position, data.length);
+  }
+});
+
+test('cancellation after multiple short reads does not return a partial chunk', async () => {
+  const { file, calls } = fixture(Buffer.alloc(1024, 97), 1024, 3);
+  assert.equal(await readBoundedSearchFile(file, () => calls.length >= 5), undefined);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls.map(call => call.position), [0, 3, 6, 9, 12]);
+});

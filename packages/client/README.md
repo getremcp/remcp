@@ -26,6 +26,20 @@ authorize the device on its own. The code expires and cannot be reused after app
 If your terminal cannot display a QR, use the printed link or code. Add `--no-qr`
 to suppress the QR; a custom non-HTTPS or cross-origin URL never gets one.
 
+The installer also displays a dashboard QR when the terminal can render it safely.
+Apple Terminal prefers solid ANSI background cells and uses a compact fallback
+for small UTF-8/256-color windows. Legacy consoles use solid cells only. If the
+QR cannot fit, enlarge the window or open the printed dashboard link. To display the QR
+again or save a local SVG image:
+
+```sh
+remcp dashboard-qr
+remcp dashboard-qr --svg > remcp-dashboard.svg
+```
+
+No external QR service is used. Pairing QR codes still expire and must never be
+shared as screenshots while active.
+
 ## Commands
 
 ```text

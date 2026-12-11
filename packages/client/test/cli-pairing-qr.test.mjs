@@ -6,14 +6,14 @@ import { formatPairingQr, printPairingQr } from '../src/cli/pairing-qr.mjs';
 const origin = 'https://remcp.site';
 const code = 'ABCD-EFGH';
 const approvalUrl = `${origin}/device?user_code=${code}`;
-const tty = { isTTY: true, columns: 80 };
+const tty = { isTTY: true, columns: 80, rows: 24 };
 
 test('terminal QR uses the exact existing expiring device-approval URL', () => {
   const qr = formatPairingQr({ server: origin, approvalUrl, userCode: code, output: tty, env: {} });
   assert.ok(qr, 'the QR must render on a supported interactive terminal');
   assert.match(qr, /\x1b\[97;40m/);
   const lines = qr.split('\n').map(line => line.replace(/\x1b\[[0-9;]*m/g, ''));
-  const matrix = encode(approvalUrl, { ecc: 'M', border: 3 });
+  const matrix = encode(approvalUrl, { ecc: 'M', border: 4 });
   assert.equal(lines.length, Math.ceil(matrix.size / 2));
   assert.equal(lines[0].length, matrix.size);
   assert.ok(lines.every(line => line.length === matrix.size));
@@ -31,7 +31,7 @@ test('terminal QR uses the exact existing expiring device-approval URL', () => {
 
 test('QR output never replaces manual code, and has concise safety guidance', () => {
   let text = '';
-  const output = { isTTY: true, columns: 90, write: chunk => { text += chunk; } };
+  const output = { isTTY: true, columns: 90, rows: 24, write: chunk => { text += chunk; } };
   assert.equal(printPairingQr({ server: origin, approvalUrl, userCode: code, output, env: {} }), true);
   assert.match(text, /Scan with your phone/);
   assert.match(text, /Check the computer name before approving/);
@@ -62,5 +62,73 @@ test('QR rejects links that could redirect a phone or reveal another code', () =
     [origin, approvalUrl, 'ABCD-1234'],
   ]) {
     assert.equal(formatPairingQr({ server, approvalUrl: url, userCode, output: tty, env: {} }), null);
+  }
+});
+
+test('native Linux console renders solid ANSI backgrounds with no glyph dependency', () => {
+  for (const [columns, rows, ecc] of [[170, 48, 'M'], [80, 48, 'L']]) {
+    const qr = formatPairingQr({ server: origin, approvalUrl, userCode: code,
+      output: { isTTY: true, columns, rows }, env: { TERM: 'linux', LANG: 'en_US.UTF-8' } });
+    assert.ok(qr);
+    const expected = encode(approvalUrl, { ecc, border: 4 });
+    const cells = qr.split('\n').map(line => {
+      assert.match(line, /^(?:\x1b\[(?:40|47)m(?:  )+)+\x1b\[0m$/);
+      return [...line.matchAll(/\x1b\[(40|47)m((?:  )+)/g)]
+        .flatMap(([, color, spaces]) => Array(spaces.length / 2).fill(color === '40'));
+    });
+    assert.deepEqual(cells, expected.data);
+    assert.ok(cells.every(row => row.length * 2 < columns));
+    assert.ok(cells.length + 3 <= rows);
+  }
+});
+
+test('native VT aliases and non-UTF locales avoid block glyphs', () => {
+  for (const env of [{ TERM: 'linux-16color' }, { TERM: 'vt100' },
+    { TERM: 'xterm', LC_ALL: 'C', LANG: 'en_US.UTF-8' }]) {
+    const qr = formatPairingQr({ server: origin, approvalUrl, userCode: code,
+      output: { isTTY: true, columns: 170, rows: 48 }, env });
+    assert.ok(qr);
+    assert.doesNotMatch(qr, /[^\x00-\x7f]/);
+  }
+});
+
+test('QR never wraps or overflows short terminals, manual pairing remains available', () => {
+  for (const [env, columns, rows] of [[{ TERM: 'linux' }, 80, 24],
+    [{ TERM: 'linux' }, 74, 48], [{ TERM: 'xterm' }, 80, 18]]) {
+    let text = '';
+    assert.equal(printPairingQr({ server: origin, approvalUrl, userCode: code,
+      output: { isTTY: true, columns, rows, write: chunk => { text += chunk; } }, env }), false);
+    assert.equal(text, '');
+  }
+});
+
+test('compact rendering honors high-contrast terminal color capabilities', () => {
+  for (const [env, paint] of [[{ TERM: 'xterm-256color' }, '\x1b[38;5;231;48;5;16m'],
+    [{ COLORTERM: 'truecolor' }, '\x1b[38;2;255;255;255;48;2;0;0;0m']]) {
+    const qr = formatPairingQr({ server: origin, approvalUrl, userCode: code, output: tty, env });
+    assert.ok(qr?.startsWith(paint));
+  }
+});
+
+test('Apple Terminal prefers solid cells and uses verified compact fallback in small UTF-8 windows', () => {
+  const env = { TERM_PROGRAM: 'Apple_Terminal', TERM: 'xterm-256color' };
+  const args = { server: origin, approvalUrl, userCode: code, env };
+  const small = formatPairingQr({ ...args, output: { isTTY: true, columns: 80, rows: 24 } });
+  assert.ok(small?.startsWith('\x1b[38;5;16m\x1b[48;5;231m'));
+  assert.doesNotMatch(small,/█/);
+  assert.ok(small.split('\n').length + 3 <= 24);
+  assert.equal(formatPairingQr({ ...args, env: {...env,LC_ALL:'C'}, output: { isTTY: true, columns: 80, rows: 24 } }), null);
+  const qr = formatPairingQr({ ...args, output: { isTTY: true, columns: 170, rows: 48 } });
+  assert.ok(qr);
+  assert.doesNotMatch(qr, /[^\x00-\x7f]/);
+  const cells = qr.split('\n').map(line =>
+    [...line.matchAll(/\x1b\[48;5;(16|231)m  /g)].map(([,color])=>color==='16'));
+  assert.deepEqual(cells, encode(approvalUrl,{ecc:'M',border:4}).data);
+});
+
+test('unknown TTY dimensions and explicit plain mode fail closed', () => {
+  for (const [output, env] of [[{isTTY:true,columns:80}, {}],
+    [{isTTY:true,rows:24}, {}], [tty,{REMCP_INSTALL_PLAIN:'1'}]]) {
+    assert.equal(formatPairingQr({server:origin,approvalUrl,userCode:code,output,env}),null);
   }
 });

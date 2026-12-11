@@ -274,3 +274,35 @@ test('authenticated HPKE peer identity is derived locally, never from client arg
   assert.deepEqual(seen[0].params,{name:'desktop_webrtc_control',arguments:{session_id:'fixture'}});
  }finally{f.endpoint.close();}
 });
+
+test('same-scope reapproval cannot retrieve a previous grant cached result',async()=>{
+ const f=await fixture({mode:'read',tools:['get_system_info']});
+ const peer={publicKey:f.owner.publicKey,fingerprint:f.owner.fingerprint,mode:'read',tools:['get_system_info']};
+ try{
+  f.setPeer({...peer,peerGrantId:crypto.randomUUID()});
+  await f.endpoint.handle(await f.packet({method:'tools/list',params:{}}));
+  f.setPeer({...peer,peerGrantId:crypto.randomUUID()});
+  await assert.rejects(f.endpoint.handle(await f.packet({method:'result/pull',params:{index:0}})),/rejected/);
+  assert.deepEqual((await f.client.listTools()).tools.map(t=>t.name),['get_system_info']);
+ }finally{f.endpoint.close();}
+});
+test('same-scope reapproval during a runtime call suppresses the old grant result',async()=>{
+ let f,peer;
+ f=await fixture({mode:'read',tools:['get_system_info'],invoke:async()=>{
+  f.setPeer({...peer,peerGrantId:crypto.randomUUID()});return {content:[{type:'text',text:'old private result'}]};
+ }});
+ peer={publicKey:f.owner.publicKey,fingerprint:f.owner.fingerprint,mode:'read',tools:['get_system_info'],peerGrantId:crypto.randomUUID()};
+ try{
+  f.setPeer(peer);
+  await assert.rejects(f.client.callTool({name:'get_system_info',arguments:{}}),/rejected/);
+  assert.equal(f.calls.length,1);
+ }finally{f.endpoint.close();}
+});
+test('a malformed persisted peer grant generation is rejected before runtime',async()=>{
+ const f=await fixture({mode:'read',tools:['get_system_info']});
+ try{
+  f.setPeer({publicKey:f.owner.publicKey,fingerprint:f.owner.fingerprint,mode:'read',tools:['get_system_info'],peerGrantId:''});
+  await assert.rejects(f.client.callTool({name:'get_system_info',arguments:{}}),/rejected/);
+  assert.equal(f.calls.length,0);
+ }finally{f.endpoint.close();}
+});

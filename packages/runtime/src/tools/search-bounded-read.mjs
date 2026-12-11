@@ -8,16 +8,29 @@ export async function readBoundedSearchFile(file, stopped = () => false) {
   if (file.info.size > MAX_FALLBACK_FILE_BYTES) return null;
   const chunks = [];
   let offset = 0;
+  let buffer;
+  let filled = 0;
   while (!stopped()) {
-    const desired = offset === 0 ? Math.max(1, file.info.size + 1) : CHUNK_BYTES;
-    const length = Math.min(CHUNK_BYTES, desired, MAX_FALLBACK_FILE_BYTES + 1 - offset);
-    const buffer = Buffer.allocUnsafe(length);
-    const { bytesRead } = await file.handle.read(buffer, 0, length, offset);
+    // A short read must fill the remaining chunk, not retain a new backing
+    // allocation. All read buffers together are bounded by the cap + probe.
+    if (!buffer) {
+      const desired = offset === 0 ? Math.max(1, file.info.size + 1) : CHUNK_BYTES;
+      buffer = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, desired, MAX_FALLBACK_FILE_BYTES + 1 - offset));
+      filled = 0;
+    }
+    const { bytesRead } = await file.handle.read(buffer, filled, buffer.length - filled, offset);
     if (stopped()) return undefined;
-    if (bytesRead === 0) return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, offset);
+    if (bytesRead === 0) {
+      if (filled) chunks.push(buffer.subarray(0, filled));
+      return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, offset);
+    }
     offset += bytesRead;
+    filled += bytesRead;
     if (offset > MAX_FALLBACK_FILE_BYTES) return null;
-    chunks.push(buffer.subarray(0, bytesRead));
+    if (filled === buffer.length) {
+      chunks.push(buffer);
+      buffer = undefined;
+    }
   }
   return undefined;
 }
