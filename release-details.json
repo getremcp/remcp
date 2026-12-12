@@ -1,10 +1,10 @@
 {
-  "version": "0.2.293",
-  "title": "Owner-controlled automatic browser encryption and quieter App Info diagnostics.",
+  "version": "0.2.294",
+  "title": "Steadier AI chat under rate limits and cleaner conversation history.",
   "changes": [
-    "Add an explicit local remcp e2ee auto-approve-on policy for the owner's own browser enrollments. Read and desktop browsers enroll without the comparison dialog; AI assistant grants still require it; revoking a browser adds its fingerprint to the local denial list.",
-    "Make App Info capability-aware: query only sources the device advertises, show missing providers as unavailable instead of 409 errors, and treat 429 as a retry cooldown without discarding the last report.",
-    "Fix CSV export handling in the App Info panel.",
-    "Keep HPKE pinning, device identity, revocation, native Stop and all existing AI-client consent unchanged."
+    "Split hosted AI status polling from chat admission: status uses a separate 60/minute budget, while chat and approvals keep the stricter 10/minute budget. A status refresh can no longer consume the chat allowance and trigger 429.",
+    "Keep the active conversation mounted and readable when status is temporarily rate-limited or unavailable; a failed send now retains the user turn in the visible chat and in local history instead of making the conversation disappear.",
+    "Show retained chats across model changes within the same AI source, and compact the chat/session controls so the conversation no longer opens with oversized empty panels.",
+    "Keep reasoning levels hidden until the hosted provider key has Responses API access; the current key is limited to Chat Completions and rejected the reasoning transport."
   ]
 }

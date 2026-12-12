@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.294 — 2026-12-12
+
+- No runtime source change; release metadata for hosted AI admission and chat resilience.
+
 ## 0.2.293 — 2026-12-12
 
 - Add the explicit owner-local E2EE auto-approve policy for browser enrollment; AI assistant grants and revoked browsers remain separately protected.
