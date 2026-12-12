@@ -6,6 +6,7 @@ import { loadDeviceE2eeProfile, initializeDeviceE2ee, manageE2eePeer } from './e
 import { restartPersistentServiceIfInstalled } from './service.mjs';
 import {approveE2eeFromTerminal} from './e2ee-local-consent.mjs';
 import {requestLocalE2eeApproval} from './e2ee-local-approval.mjs';
+import {denyAutoApprove,readAutoApprove,setAutoApprove} from './e2ee-auto-approve.mjs';
 
 export function persistedE2eeRequired(config) {
   const value = config?.requireE2ee;
@@ -109,7 +110,23 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
   }
   if (['trust','peers','revoke'].includes(mode)) {
     console.log(JSON.stringify(await manageE2eePeer(config, mode, flags), null, 2));
-    if(mode==='revoke')restartPersistentServiceIfInstalled(config,{deferLinux:true,deferWindows:true});
+    if(mode==='revoke'){
+      // A revoked browser must not be silently re-approved by the automatic
+      // owner-browser policy. Keep the denial until the owner clears the file.
+      try{denyAutoApprove(flags.fingerprint);}catch{}
+      restartPersistentServiceIfInstalled(config,{deferLinux:true,deferWindows:true});
+    }
+    return;
+  }
+  if (['auto-approve-on','auto-approve-off','auto-approve-status'].includes(mode)) {
+    if(mode==='auto-approve-status'){
+      console.log(JSON.stringify(readAutoApprove(), null, 2));
+      return;
+    }
+    const result=setAutoApprove(mode==='auto-approve-on');
+    console.log(JSON.stringify({...result,next:mode==='auto-approve-on'
+      ? 'Only this account\'s browser enrollments are auto-approved without a code. AI assistant grants still require the local confirmation. Revoking a browser adds its fingerprint to the local denial list.'
+      : 'Automatic browser approval is disabled. New browser enrollments require the local confirmation again.'}, null, 2));
     return;
   }
   if (mode === 'status') {
@@ -123,7 +140,7 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     return;
   }
   if (!['require', 'on', 'off'].includes(mode))
-    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|windows-files-trust|windows-files-revoke]');
+    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|windows-files-trust|windows-files-revoke]');
   const required = mode !== 'off';
   const restarted = setE2eeRequirement(config, required);
   if (required) {

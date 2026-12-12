@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.293 — 2026-12-12
+
+- Add the explicit owner-local E2EE auto-approve policy for browser enrollment; AI assistant grants and revoked browsers remain separately protected.
+
 ## 0.2.292 — 2026-12-11
 
 **Smoother remote desktop video and recovery after connection loss.**

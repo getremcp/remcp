@@ -26,6 +26,33 @@ On supported signed-in desktops, the paired agent attempts to create its OS-vaul
 
 Linux GNOME uses Zenity for the local prompt; if Zenity is absent, KDE Plasma can use KDialog. A headless Linux host or an owner session without either dialog cannot automatically approve a new browser: use the owner-private local CLI, with a working Secret Service, instead. macOS and Windows likewise require an interactive owner session for first approval; unattended trust grants are never allowed. The published v0.2.265 agent supports automatic OS-backed device identity and native browser comparison where the owner session provides an available dialog and vault.
 
+### Owner-selected automatic browser approval
+
+The local owner may explicitly replace the per-browser comparison dialog for
+the owner's own browsers:
+
+```sh
+remcp e2ee auto-approve-on
+remcp e2ee auto-approve-status
+remcp e2ee auto-approve-off
+```
+
+This is a local setting in the owner's private agent config directory; the
+hosted relay cannot enable it. When enabled, `read` and `desktop` browser
+enrollments that arrive through the authenticated owner device route are
+approved without the native comparison dialog. The same HPKE device-key
+binding and expected-device-key check still apply. AI `assistant` grants are
+never auto-approved and keep the separate dialog. Revoking a browser records
+its fingerprint in the local denial list, so auto-approve cannot silently
+recreate that grant; `auto-approve-status` shows the denied fingerprints.
+
+The trade-off is explicit: an attacker who already controls the owner's
+browser session or the hosted relay can enroll a new browser key without an
+out-of-band code comparison. The owner should enable this only on a device
+where that risk is acceptable. E2EE, device pinning, revocation and native
+Stop remain enforced. The setting defaults to off, and a malformed or
+group-readable settings file fails closed.
+
 For advanced manual enrollment or recovery, the paired owner may run `remcp e2ee init` and independently compare the full fingerprint. Re-pairing changes the key binding and requires explicit `remcp e2ee rotate` and fresh peer trust.
 
 On the computer hosting the AI MCP client:

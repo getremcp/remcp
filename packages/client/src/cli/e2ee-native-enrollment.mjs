@@ -6,6 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode,ENROLL_TTL_MS} from '../e2ee-enrollment-code.mjs';
+import {autoApproveDecision} from './e2ee-auto-approve.mjs';
 
 export const DESKTOP_E2EE_TOOLS=Object.freeze(['get_system_info','desktop_webrtc_offer',
   'desktop_webrtc_status','desktop_webrtc_control','desktop_webrtc_heartbeat','desktop_webrtc_stop']);
@@ -71,7 +72,7 @@ export async function nativeEnrollmentDialog(code,{platform=process.platform,env
 }
 
 export function startNativeE2eeEnrollment({endpoint,config,directory,
-  confirm=nativeEnrollmentDialog,grant=manageE2eePeer}={}){
+  confirm=nativeEnrollmentDialog,grant=manageE2eePeer,autoApprove=autoApproveDecision}={}){
   let active=null,activeCode=null,closed=false;
   endpoint.setEnrollmentCancelHandler(code=>{
     if(activeCode===code)active?.abort();
@@ -83,12 +84,21 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
     const timer=setTimeout(()=>controller.abort(),Math.max(1,intent.createdAt+ENROLL_TTL_MS-Date.now()));
     try{
       const assistant=intent.permission==='assistant',desktop=assistant||intent.permission==='desktop';
-      if(!await confirm(code,{signal:controller.signal,desktop,assistant})||controller.signal.aborted||closed)return;
-      await endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
+      const persist=()=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
         fingerprint:request.fingerprint,'public-key':request.publicKey,
         mode:desktop?'control':'read',tools:(assistant?AI_DESKTOP_E2EE_TOOLS:desktop?DESKTOP_E2EE_TOOLS:['get_system_info']).join(','),
         label:assistant?'AI desktop client (local approval)':desktop?'Browser desktop (local approval)':'Browser (local approval)',
       },{directory,expectedDeviceKey:request.devicePublicKey,...approval}));
+      // The explicit local setting authorizes the owner's own browser
+      // enrollments without a code/dialog. AI assistant grants always keep
+      // the separate confirmation dialog, and revoked fingerprints stay denied.
+      const automatic=!assistant&&autoApprove(intent.fingerprint);
+      if(automatic===true||automatic?.enabled===true){
+        await persist();
+        return;
+      }
+      if(!await confirm(code,{signal:controller.signal,desktop,assistant})||controller.signal.aborted||closed)return;
+      await persist();
     }catch{/* No authorization on failed dialog, expiry or locked OS vault. */}
     finally{
       clearTimeout(timer);endpoint.rejectEnrollment(code);
