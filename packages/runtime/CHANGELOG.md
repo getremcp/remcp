@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.299 — 2026-12-12
+
+- No runtime source change; release metadata for the hosted reasoning status-contract fix.
+
 ## 0.2.298 — 2026-12-12
 
 - No runtime source change; release metadata for Stripe webhook retry and production-mode hardening.

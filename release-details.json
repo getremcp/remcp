@@ -1,10 +1,10 @@
 {
-  "version": "0.2.298",
-  "title": "Billing webhook retry and production-mode hardening.",
+  "version": "0.2.299",
+  "title": "Stop advertising unverified hosted reasoning.",
   "changes": [
-    "Return 400 billing_webhook_rejected for signed events that are structurally invalid or conflict with an existing owner/mapping, instead of retrying them forever as 503. Database, Stripe API, timeout and explicitly retryable mapping failures keep 503 billing_webhook_retry.",
-    "Refuse to start Billing with NODE_ENV=production and a non-live Stripe mode.",
-    "Document the outage policy: persisted signed invoice/subscription state keeps existing paid access during a Stripe outage; new Checkout and Portal requests fail closed; bounded operator replay is the recovery path.",
-    "Add route, service and regression tests for both response classes and the production guard."
+    "Remove the legacy generic reasoningEfforts field from the hosted status response. Hosted chat is MCP-action-only, and the active transport cannot serve reasoned tool calls while the mounted key lacks api.responses.write.",
+    "Keep reasoning capability only in the separately gated chatMcpReasoningEfforts, which stays [\"none\"] until the Responses key scope and native tool-call continuation are proven end-to-end.",
+    "Update the cabinet allowance parser, QA fixture and regression tests so no UI or client treats the generic list as available.",
+    "Document the live restricted-key probe: /v1/models and plain Chat Completions pass; /v1/responses returns 401 missing scope; Chat Completions with function tools rejects non-none reasoning."
   ]
 }
