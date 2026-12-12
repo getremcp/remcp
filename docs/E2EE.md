@@ -102,14 +102,37 @@ a visible transport label. Switching to TLS from encrypted access requires a
 user action; losing encrypted capability does not downgrade the active view.
 The account/device-scoped encrypted intent survives reloads in the current browser
 tab when session storage is available; it is not proof or a device grant.
-Compare the device fingerprint independently; the local owner
-must approve the displayed browser key and exact root using the existing local
-trust CLI with mode files-read, --root and --tools. The browser verifies the
-authenticated scope and runtime generation on every request and rejects a
-replacement runtime, different boot epoch or account. Do not change an existing device's roots or trust policy merely to
-enable this feature. Use an isolated owner-configured runtime. No automatic
-enrollment, root discovery, writes, terminal access, multi-root, Windows or
-macOS file-read scope is supplied. The preview is limited to 128 KiB UTF-8;
+
+The owner first creates a device-local files policy on the paired Linux computer:
+
+```sh
+remcp e2ee files-allow --root <CANONICAL_DIRECTORY> [--mode files-read-isolated|files-read] [--remember-browser]
+```
+
+This prints the exact root, mode and five read-only tools and requires typing
+APPROVE. `files-read-isolated` is the default; `files-read` must be chosen
+explicitly. `remcp e2ee files-status` shows the root, mode, allowlist count and
+denial count. `remcp e2ee files-off` requires typing DISABLE and leaves existing
+OS-vault grants intact; revoke each browser separately.
+
+The browser requests the `files` permission with its dedicated key. The first
+request for an unknown key always shows ONE native Allow dialog on the device
+with the browser fingerprint, exact device-selected root, mode and the five
+read-only tools. The relay and browser cannot choose the root, mode or scope.
+A browser fingerprint remembered by the local policy reconnects without another
+dialog; the policy must also enable `--remember-browser`. If the policy is
+disabled, the root identity changed, or the fingerprint was revoked, the device
+refuses. Revoking a browser removes it from the files allowlist and keeps its
+denial record.
+
+After approval, the agent returns the approved `{mode,root,tools}` only inside
+authenticated HPKE. The browser validates the exact root, mode and five tools,
+then pins the device fingerprint only after a successful HPKE catalog/listing
+proof. The browser verifies the authenticated scope and runtime generation on
+every request and rejects a replacement runtime, different boot epoch or account.
+Root selection by the browser, arbitrary filesystem root discovery, writes,
+terminal access, multi-root, Windows automated files approval and macOS
+file-read scope are not supplied. The preview is limited to 128 KiB UTF-8;
 verified downloads are bounded to 8 MiB to leave room for the agent response
 cache. Larger streaming transfers require a separate resource-lifecycle contract.
 By default the restored local fingerprint is not a live proof and does not send any file requests. After an explicit successful directory verification in the Files workspace, the owner can opt in to reconnect while that panel remains open. AI Workspace still requires an explicit verification. Reconnection waits until the tab is visible and the browser checks the same existing file-specific key and saved device pin, then gets a fresh encrypted listing of the exact approved root. It never writes a new pin, authorizes a folder or stores the selected root across reloads. Changing scope or editing the root, cancellation and rejected verification disarm the opt-in. A failed operation never falls back to TLS. The legacy cabinet remains TLS-only
@@ -119,8 +142,10 @@ for files.
 
 The new owner-local `files-read-isolated` grant is a separate development-only
 mode. It does not upgrade existing `files-read` grants or change God mode,
-allowedRoots, or the main runtime. The device owner independently verifies the
-browser fingerprint and explicitly approves one canonical directory:
+allowedRoots, or the main runtime. The default Files UI creates this scope with
+`remcp e2ee files-allow`; the explicit trust command below remains the advanced
+manual recovery path. The device owner independently verifies the browser
+fingerprint and explicitly approves one canonical directory:
 
 ```sh
 remcp e2ee trust --mode files-read-isolated --root <APPROVED_DIRECTORY> --public-key <BROWSER_PUBLIC_KEY> --fingerprint <BROWSER_FINGERPRINT> --tools list_directory,read_file,read_binary,get_file_info,hash_file

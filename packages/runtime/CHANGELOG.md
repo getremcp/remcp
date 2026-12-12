@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.295 — 2026-12-12
+
+- No runtime source change; release metadata for the encrypted-files owner policy and browser scope automation.
+
 ## 0.2.294 — 2026-12-12
 
 - No runtime source change; release metadata for hosted AI admission and chat resilience.

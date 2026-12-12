@@ -153,6 +153,11 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       // Core constructs the encrypted scope receipt, never the relay/catalog.
       if(request.method==='tools/list')return {tools,windowsFileScope:{mode:WINDOWS_FILE_READ_MODE,version:1,root:peer.fileRoot,grantId:peer.fileGrantId,runtimeId:fileRuntimeId(mcp,peer)}};
     }
+    if(isFileReadMode(peer.mode)&&request.method==='tools/list'){
+      // The approved Linux scope travels only inside authenticated HPKE. It is
+      // never added to the relay-visible identity descriptor.
+      return {...catalog,tools,filesScope:{mode:peer.mode,root:peer.fileRoot,tools:[...peer.tools]}};
+    }
     if(request.method==='tools/list')return {...catalog,tools};
     if(request.method!=='tools/call'||typeof request.params?.name!=='string'||
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
@@ -354,7 +359,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     },
     pendingEnrollments:()=>{
       sweep();return [...pendingEnrollments.values()].map(({intent,expires})=>({
-        fingerprint:intent.fingerprint,expires}));
+        fingerprint:intent.fingerprint,permission:intent.permission??null,expires}));
     },
     async cancelEnrollment(intent){
       if(closed||!enrollmentListening)deny();

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {nativeEnrollmentDialog} from '../src/cli/e2ee-native-enrollment.mjs';
+import {nativeEnrollmentDialog,nativeFilesEnrollmentDialog} from '../src/cli/e2ee-native-enrollment.mjs';
+import {FILE_READ_TOOLS} from '../src/e2ee-file-read-policy.mjs';
 
 const code='1234-ABCD-5678-EF90';
 function fakeSpawn({exit=0,stdout='',throwCode=null}={}){
@@ -119,4 +120,38 @@ test('client comparison explicitly identifies paired-device code and defaults to
   assert.equal(await run('win32',win,{comparison:true}),true);
   assert.match(Buffer.from(win.calls[0].input,'base64').toString(),/paired device/);
   assert.equal(await run('linux',fakeSpawn({exit:1}),{comparison:true,canExecute:async()=>true}),false);
+});
+
+test('files dialog shows the device-selected scope and never asks for a typed code',async()=>{
+ const fingerprint='a'.repeat(64),root='/srv/approved-files';
+ const options={fingerprint,root,mode:'files-read-isolated',tools:[...FILE_READ_TOOLS],label:'Files workspace'};
+ const dialog={platform:'linux',isRootValid:value=>value===root};
+ const zenity=fakeSpawn();
+ assert.equal(await nativeFilesEnrollmentDialog(options,{...dialog,spawnChild:zenity.spawnChild,
+  environment:{},canExecute:async p=>p==='/usr/bin/zenity'}),true);
+ const {binary,args}=zenity.calls[0];
+ assert.equal(binary,'/usr/bin/zenity');
+ assert.ok(args.includes('--default-cancel'));
+ assert.ok(args.includes('--ok-label=Allow files'));
+ const message=args.find(arg=>arg.startsWith('--text='));
+ for(const value of [fingerprint,root,'files-read-isolated','Files workspace',...FILE_READ_TOOLS])
+  assert.ok(message.includes(value),value);
+ assert.doesNotMatch(message,/[0-9A-F]{4}(?:-[0-9A-F]{4}){3}/,'files never uses a comparison code');
+ assert.match(message,/relay cannot change it/);
+ assert.match(message,/no writes, terminal, or TLS fallback/);
+ const kde=fakeSpawn();
+ assert.equal(await nativeFilesEnrollmentDialog(options,{...dialog,spawnChild:kde.spawnChild,
+  environment:{},canExecute:async p=>p==='/usr/bin/kdialog'}),true);
+ assert.ok(kde.calls[0].args.includes('--yesno'));
+ const mac=fakeSpawn();
+ assert.equal(await nativeFilesEnrollmentDialog(options,{platform:'darwin',signal:undefined,
+  isRootValid:()=>true,spawnChild:mac.spawnChild}),false);
+ assert.equal(mac.calls.length,0,'macOS files automation is unsupported, not silently approved');
+ for(const invalid of [{...options,fingerprint:'bad'},{...options,root:'/proc/fs'},
+  {...options,mode:'files-read-all'},{...options,tools:['read_file']}]){
+  const mock=fakeSpawn();
+  assert.equal(await nativeFilesEnrollmentDialog(invalid,{...dialog,spawnChild:mock.spawnChild,
+   canExecute:async()=>true}),false);
+  assert.equal(mock.calls.length,0);
+ }
 });

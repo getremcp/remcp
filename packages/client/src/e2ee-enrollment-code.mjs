@@ -17,7 +17,7 @@ export function validEnrollmentCode(value){
 export async function checkEnrollmentIntent(intent,{device,publicKey,fingerprint,epoch,now=Date.now()}={}){
   if(!intent||typeof intent!=='object'||Array.isArray(intent)||
       Object.keys(intent).sort().join(',')!==[...fields,...(intent.permission===undefined?[]:['permission'])].sort().join(',')||
-      (intent.permission!==undefined&&!['read','desktop','assistant'].includes(intent.permission))||
+      (intent.permission!==undefined&&!['read','desktop','assistant','files'].includes(intent.permission))||
       intent.version!==ENROLL_VERSION||intent.device!==device||
       !/^[0-9a-f-]{36}$/i.test(intent.device||'')||
       intent.devicePublicKey!==publicKey||intent.deviceFingerprint!==fingerprint||

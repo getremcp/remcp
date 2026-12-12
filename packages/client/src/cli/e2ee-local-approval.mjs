@@ -8,6 +8,8 @@ import process from 'node:process';
 import {configDir} from './env.mjs';
 import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode} from '../e2ee-enrollment-code.mjs';
+import {requireFilesPolicy} from './e2ee-files-policy.mjs';
+import {FILE_READ_TOOLS} from '../e2ee-file-read-policy.mjs';
 
 const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000;
 const unavailable=()=>new Error('Local E2EE approval socket unavailable. Unlock OS vault and restart the paired agent.');
@@ -60,10 +62,24 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
           }
           if(parsed.operation!=='approve'||Object.keys(parsed).sort().join(',')!=='code,operation'||
               !validEnrollmentCode(parsed.code))throw unavailable();
-          const answer=await endpoint.approveEnrollment(parsed.code,(intent,approval)=>grant(config,'trust',{
-            fingerprint:intent.fingerprint,'public-key':intent.publicKey,
-            mode:'read',tools:'get_system_info',label:'Browser (local approval)',
-          },{directory,expectedDeviceKey:intent.devicePublicKey,...approval}));
+          const answer=await endpoint.approveEnrollment(parsed.code,async(intent,approval)=>{
+            if(intent.permission==='files'){
+              // The local files policy is the sole authority for root, mode
+              // and tools. A browser/relay-supplied value is never consulted.
+              if(process.platform!=='linux')throw unavailable();
+              const policy=await requireFilesPolicy({directory});
+              return grant(config,'trust',{
+                fingerprint:intent.fingerprint,'public-key':intent.publicKey,
+                mode:policy.mode,root:policy.root,tools:FILE_READ_TOOLS.join(','),
+                label:'Browser files (local approval)',
+              },{directory,expectedDeviceKey:intent.devicePublicKey,
+                expectedFileRootIdentity:policy.rootIdentity,...approval});
+            }
+            return grant(config,'trust',{
+              fingerprint:intent.fingerprint,'public-key':intent.publicKey,
+              mode:'read',tools:'get_system_info',label:'Browser (local approval)',
+            },{directory,expectedDeviceKey:intent.devicePublicKey,...approval});
+          });
           finish({ok:answer.approved===true});
         }catch{finish({ok:false,error:'enrollment_not_authorized'});}
       })();

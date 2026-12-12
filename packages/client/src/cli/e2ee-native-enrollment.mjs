@@ -1,4 +1,7 @@
 // First enrollment is confirmed on the owner's desktop, never by a relay reply.
+// Files is a special case: an unknown browser still needs ONE visible Allow,
+// while a browser remembered by the local files policy can reconnect silently.
+// The local policy, never the browser or relay, supplies root/mode/tools.
 import {spawn} from 'node:child_process';
 import {constants} from 'node:fs';
 import {access} from 'node:fs/promises';
@@ -7,6 +10,8 @@ import process from 'node:process';
 import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode,ENROLL_TTL_MS} from '../e2ee-enrollment-code.mjs';
 import {autoApproveDecision} from './e2ee-auto-approve.mjs';
+import {requireFilesPolicy,filesPolicyDecision,rememberFilesBrowser} from './e2ee-files-policy.mjs';
+import {FILE_READ_TOOLS,isFileReadMode,validFileReadRoot} from '../e2ee-file-read-policy.mjs';
 
 export const DESKTOP_E2EE_TOOLS=Object.freeze(['get_system_info','desktop_webrtc_offer',
   'desktop_webrtc_status','desktop_webrtc_control','desktop_webrtc_heartbeat','desktop_webrtc_stop']);
@@ -16,28 +21,24 @@ export const AI_DESKTOP_E2EE_TOOLS=Object.freeze([...DESKTOP_E2EE_TOOLS,
   'ui_snapshot','ui_find','ui_action','type_text','keyboard','pointer','drag_drop','scroll',
   'wait_for_ui','clipboard','display_inventory','screenshot_region','take_screenshot']);
 
-export async function nativeEnrollmentDialog(code,{platform=process.platform,environment=process.env,
-  signal,spawnChild=spawn,desktop=false,assistant=false,comparison=false,
+// Shared fixed-binary native prompt. The message is data; no shell or PATH
+// lookup is used and the default action is always Decline/No.
+async function nativePrompt(message,{platform=process.platform,environment=process.env,signal,
+  spawnChild=spawn,allowLabel='Allow',title='ReMCP encrypted connection',
   canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
 }={}){
-  if(!validEnrollmentCode(code))return Promise.reject(new Error('Invalid enrollment code'));
-  const permission=assistant?'Allow an AI client to read the screen and operate applications using mouse, keyboard and clipboard':desktop?'View screen, use mouse and keyboard, and transfer clipboard text':
-    'Read basic system information only';
-  const target=assistant?'AI desktop client':'browser',allowLabel=comparison?'Codes match':assistant?'Allow AI client':'Allow browser';
-  const message=comparison?'Connect your AI client securely to ReMCP?\n\nCompare this code with the ReMCP window on the paired device:\n'+code+'\n\nThis request allows the AI client to read the screen and operate applications using mouse, keyboard and clipboard. No direct terminal or file API is granted.\n\nApprove on the paired device only if the codes match, then confirm here.\nDecline if you did not request this.':'Allow this '+target+' to connect securely to ReMCP?\n\nCompare this code with the '+target+':\n'+
-    code+'\n\n'+permission+'.\nNo direct terminal or file API is granted.\nDecline if you did not request this.';
   let executable,args,input='';
   if(platform==='darwin'){
-    executable='/usr/bin/osascript';args=['-','ReMCP encrypted connection',message,allowLabel];
+    executable='/usr/bin/osascript';args=['-',title,message,allowLabel];
     input='on run argv\ntry\ndisplay dialog (item 2 of argv) with title (item 1 of argv) buttons {"Decline", item 3 of argv} default button "Decline" cancel button "Decline" giving up after 120\nif gave up of result then return "denied"\nreturn "approved"\non error\nreturn "denied"\nend try\nend run\n';
   }else if(platform==='linux'){
     // GNOME and KDE do not share a guaranteed installed dialog helper.
     // Check only fixed system binaries: never execute a shell or PATH lookup.
     if(await canExecute('/usr/bin/zenity')){
-      executable='/usr/bin/zenity';args=['--question','--no-markup','--title=ReMCP encrypted connection',
+      executable='/usr/bin/zenity';args=['--question','--no-markup','--title='+title,
         '--text='+message,'--ok-label='+allowLabel,'--cancel-label=Decline','--default-cancel','--timeout=120','--width=430'];
     }else if(await canExecute('/usr/bin/kdialog')){
-      executable='/usr/bin/kdialog';args=['--title','ReMCP encrypted connection','--yesno',message,
+      executable='/usr/bin/kdialog';args=['--title',title,'--yesno',message,
         '--yes-label',allowLabel,'--no-label','Decline'];
     }else return false; // Headless desktop: explicit owner-local CLI remains available.
   }else if(platform==='win32'){
@@ -71,8 +72,42 @@ export async function nativeEnrollmentDialog(code,{platform=process.platform,env
   });
 }
 
+export async function nativeEnrollmentDialog(code,{platform=process.platform,environment=process.env,
+  signal,spawnChild=spawn,desktop=false,assistant=false,comparison=false,
+  canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
+}={}){
+  if(!validEnrollmentCode(code))return Promise.reject(new Error('Invalid enrollment code'));
+  const permission=assistant?'Allow an AI client to read the screen and operate applications using mouse, keyboard and clipboard':desktop?'View screen, use mouse and keyboard, and transfer clipboard text':
+    'Read basic system information only';
+  const target=assistant?'AI desktop client':'browser',allowLabel=comparison?'Codes match':assistant?'Allow AI client':'Allow browser';
+  const message=comparison?'Connect your AI client securely to ReMCP?\n\nCompare this code with the ReMCP window on the paired device:\n'+code+'\n\nThis request allows the AI client to read the screen and operate applications using mouse, keyboard and clipboard. No direct terminal or file API is granted.\n\nApprove on the paired device only if the codes match, then confirm here.\nDecline if you did not request this.':'Allow this '+target+' to connect securely to ReMCP?\n\nCompare this code with the '+target+':\n'+
+    code+'\n\n'+permission+'.\nNo direct terminal or file API is granted.\nDecline if you did not request this.';
+  return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel,canExecute});
+}
+
+// Files never uses a typed code. The first browser is approved by one visible
+// dialog that shows the device-policy root/mode/tools and the browser key.
+export async function nativeFilesEnrollmentDialog({fingerprint,root,mode,tools=FILE_READ_TOOLS,label},
+{platform=process.platform,environment=process.env,signal,spawnChild=spawn,
+  isRootValid=validFileReadRoot,
+  canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
+}={}){
+  // Linux only for this pilot. No fallback to another OS dialog or TLS.
+  if(platform!=='linux'||!/^[a-f0-9]{64}$/.test(fingerprint)||!isRootValid(root)||
+      !isFileReadMode(mode)||!Array.isArray(tools)||tools.length!==FILE_READ_TOOLS.length||
+      new Set(tools).size!==tools.length||!FILE_READ_TOOLS.every(name=>tools.includes(name)))return false;
+  const message='Allow this browser to read files on this computer?\n\nBrowser key (SHA-256):\n'+
+    fingerprint+'\n\n'+(label?'Browser: '+label+'\n\n':'')+'Device-selected root:\n'+root+
+    '\n\nMode: '+mode+'\nRead-only tools:\n'+FILE_READ_TOOLS.join(', ')+
+    '\n\nThe paired device chose this root, mode and tool scope. The browser and ReMCP relay cannot change it. This grants no writes, terminal, or TLS fallback.\nAllow only if you started this request.';
+  return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel:'Allow files',canExecute});
+}
+
 export function startNativeE2eeEnrollment({endpoint,config,directory,
-  confirm=nativeEnrollmentDialog,grant=manageE2eePeer,autoApprove=autoApproveDecision}={}){
+  confirm=nativeEnrollmentDialog,filesConfirm=nativeFilesEnrollmentDialog,
+  grant=manageE2eePeer,autoApprove=autoApproveDecision,platform=process.platform,
+  filesPolicy=requireFilesPolicy,filesDecision=filesPolicyDecision,
+  rememberFiles=rememberFilesBrowser}={}){
   let active=null,activeCode=null,closed=false;
   endpoint.setEnrollmentCancelHandler(code=>{
     if(activeCode===code)active?.abort();
@@ -83,6 +118,48 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
     const controller=new AbortController();active=controller;activeCode=code;
     const timer=setTimeout(()=>controller.abort(),Math.max(1,intent.createdAt+ENROLL_TTL_MS-Date.now()));
     try{
+      if(intent.permission==='files'){
+        // Unknown files approvals are not allowed on macOS/Windows. The
+        // dedicated Linux policy is the only source of a files scope.
+        if(platform!=='linux')return;
+        let policy;
+        try{policy=await filesPolicy({directory});}catch{return;}
+        if(!policy?.configured||!policy.enabled)return;
+        let decision;
+        try{decision=await filesDecision(intent.fingerprint,{directory});}catch{return;}
+        // A policy that vanished or changed its root between the two reads is
+        // not an approvable scope. Only an allowlisted/denied browser reaches
+        // the visible dialog; unknown keys are explicitly approved below.
+        if(!decision||decision.enabled===false||decision.reason==='policy_unavailable'||
+            decision.reason==='disabled'||decision.reason==='invalid_fingerprint')return;
+        const persist=(selected,automatic=false)=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
+          fingerprint:request.fingerprint,'public-key':request.publicKey,
+          mode:selected.mode,root:selected.root,tools:FILE_READ_TOOLS.join(','),
+          label:'Browser files (local approval)',
+        },{directory,expectedDeviceKey:request.devicePublicKey,
+          expectedFileRootIdentity:selected.rootIdentity,
+          ...(automatic?{requireFilesAutoApproval:true}:{}),...approval}));
+        // A remembered, non-denied browser reconnects without another dialog.
+        // The policy must explicitly opt in; allowlist membership alone is not
+        // enough. Unknown keys never reach this branch.
+        if(decision?.allowed===true&&policy.rememberBrowser){
+          await persist(policy,true);
+          return;
+        }
+        if(!await filesConfirm({fingerprint:intent.fingerprint,root:policy.root,mode:policy.mode,
+          tools:policy.tools,label:'Files workspace browser'},{signal:controller.signal,platform})||controller.signal.aborted||closed)return;
+        // Re-read after the visible dialog. A concurrent files-off or scope
+        // change must not inherit the earlier prompt's authority.
+        let current;
+        try{current=await filesPolicy({directory});}catch{return;}
+        if(!current?.enabled||current.root!==policy.root||current.mode!==policy.mode||
+            current.rootIdentity!==policy.rootIdentity||
+            !FILE_READ_TOOLS.every(name=>current.tools.includes(name)))return;
+        await persist(current);
+        // Remember only after the owner-visible grant has been persisted.
+        if(current.rememberBrowser){try{await rememberFiles(intent.fingerprint,{directory});}catch{}}
+        return;
+      }
       const assistant=intent.permission==='assistant',desktop=assistant||intent.permission==='desktop';
       const persist=()=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
         fingerprint:request.fingerprint,'public-key':request.publicKey,

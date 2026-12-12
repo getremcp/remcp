@@ -36,6 +36,16 @@ export async function captureFileReadRootIdentity(root){
 export async function assertFileReadRoot(peer){
   if(!validFileReadGrant(peer)||await captureFileReadRootIdentity(peer.fileRoot)!==peer.fileRootIdentity)fail();
 }
+// Owner-policy grant writes bind the scope to the root identity captured when
+// the owner approved it. A replacement between consent and the vault write
+// must fail closed; automatic grants also require the exact five tools.
+export function assertAutoFileGrant({expectedFileRootIdentity,capturedFileRootIdentity,mode,root,tools}){
+  if(!isFileReadMode(mode)||!validFileReadRoot(root)||
+      typeof expectedFileRootIdentity!=='string'||!/^[a-f0-9]{64}$/.test(expectedFileRootIdentity)||
+      capturedFileRootIdentity!==expectedFileRootIdentity||
+      !Array.isArray(tools)||tools.length!==FILE_READ_TOOLS.length||
+      new Set(tools).size!==tools.length||!FILE_READ_TOOLS.every(name=>tools.includes(name)))fail();
+}
 export function validFileReadGrant(peer){
   return isFileReadMode(peer?.mode)&&validFileReadRoot(peer.fileRoot)&&
     typeof peer.fileRootIdentity==='string'&&/^[a-f0-9]{64}$/.test(peer.fileRootIdentity)&&

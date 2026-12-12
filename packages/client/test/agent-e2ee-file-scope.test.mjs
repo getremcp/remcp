@@ -4,7 +4,7 @@ import {mkdir,rename,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
-import {validFileReadRoot,validFileReadGrant,assertFileReadArguments,assertFileReadRuntime,FILE_READ_TOOLS,captureFileReadRootIdentity} from '../src/e2ee-file-read-policy.mjs';
+import {validFileReadRoot,validFileReadGrant,assertFileReadArguments,assertFileReadRuntime,assertAutoFileGrant,FILE_READ_TOOLS,captureFileReadRootIdentity} from '../src/e2ee-file-read-policy.mjs';
 import {createE2eeIdentity,sealE2eeMessage} from '../src/agent-e2ee-crypto.mjs';
 import {createAgentE2eeEndpoint} from '../src/agent-e2ee-endpoint.mjs';
 import {createE2eeDeviceClient} from '../src/agent-e2ee-client.mjs';
@@ -36,6 +36,21 @@ test('scope roots and arguments are canonical and cannot select special or sibli
     ['read_file',{path:root,extra:true}]]){
     assert.throws(()=>assertFileReadArguments({name,arguments:args},grant),/scope_unavailable/);
   }
+});
+
+test('automatic file grants require the captured root identity and the exact five tools',linux,()=>{
+ const valid={expectedFileRootIdentity:rootIdentity,capturedFileRootIdentity:rootIdentity,
+  mode:'files-read',root,tools:[...FILE_READ_TOOLS]};
+ assert.doesNotThrow(()=>assertAutoFileGrant(valid));
+ for(const change of [
+  {capturedFileRootIdentity:'0'.repeat(64)},
+  {expectedFileRootIdentity:undefined},
+  {tools:FILE_READ_TOOLS.slice(0,4)},
+  {tools:[...FILE_READ_TOOLS,'start_process']},
+  {tools:[...FILE_READ_TOOLS,FILE_READ_TOOLS[0]]},
+  {mode:'read'},
+  {root:'/proc/fs'},
+ ])assert.throws(()=>assertAutoFileGrant({...valid,...change}),/scope_unavailable/,JSON.stringify(change));
 });
 
 test('file scope fails closed if local runtime lacks the exact approved root policy',linux,async()=>{
@@ -74,6 +89,8 @@ async function fixture(t,approved=grant){
 test('file-only endpoint denies unrelated tools, missing grants and changed runtime roots before reading',linux,async t=>{
   const f=await fixture(t);
   assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),FILE_READ_TOOLS);
+  assert.equal(JSON.stringify(f.endpoint.identity()).includes(root),false,
+   'the relay-visible identity descriptor never contains the approved root');
   for(const name of ['get_runtime_info','start_process','write_file']){
     await assert.rejects(f.client.callTool({name,arguments:{path:root+'/note'}}),/tool_not_authorized/);
   }
@@ -94,7 +111,10 @@ test('a replaced runtime or changed root grant cannot release cached file respon
 
 test('required file scope authenticates the exact root, denies changed mode and refuses a new epoch',linux,async t=>{
   const f=await fixture(t),client=f.makeClient(root);
-  assert.deepEqual((await client.listTools()).tools.map(x=>x.name),FILE_READ_TOOLS);
+  const catalog=await client.listTools();
+  assert.deepEqual(catalog.filesScope,{mode:'files-read',root,tools:[...FILE_READ_TOOLS]},
+   'the approved scope is returned inside the encrypted tools/list response');
+  assert.deepEqual(catalog.tools.map(x=>x.name),FILE_READ_TOOLS);
   await assert.rejects(f.makeClient('/tmp/other').listTools(),/scope_unavailable/);
   f.setPeer({mode:'control'});
   await assert.rejects(client.callTool({name:'read_file',arguments:{path:root+'/note'}}),/scope_unavailable/);

@@ -3,7 +3,8 @@ import {createE2eeIdentity,exportE2eeIdentity,importE2eeIdentity,e2eeFingerprint
 import {createE2eeVault} from './e2ee-vault.mjs';
 import {withE2eeVaultMutation} from './e2ee-vault-lock.mjs';
 import {configDir} from './env.mjs';
-import {isFileReadMode,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity,validWindowsFileReadGrant,WINDOWS_FILE_READ_MODE} from '../e2ee-file-read-policy.mjs';
+import {requireFilesPolicy,filesPolicyDecision} from './e2ee-files-policy.mjs';
+import {isFileReadMode,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity,assertAutoFileGrant,validWindowsFileReadGrant,WINDOWS_FILE_READ_MODE} from '../e2ee-file-read-policy.mjs';
 
 export function e2eePairingBinding(config){
   if(!config?.deviceId||typeof config.deviceToken!=='string'||!config.deviceToken||!config.serverUrl)
@@ -71,7 +72,8 @@ export function parseE2eePeerTools(mode,raw) {
   return tools;
 }
 export async function manageE2eePeer(config,action,flags,{directory=configDir,expectedDeviceKey,
-  signal,assertActive,beginCommit,vault=createE2eeVault({directory})}={}) {
+  expectedFileRootIdentity,requireFilesAutoApproval=false,signal,assertActive,beginCommit,
+  vault=createE2eeVault({directory})}={}) {
   if(!['trust','peers','revoke'].includes(action))throw new Error('Unknown E2EE peer action');
   const perform=async()=>{
     const record=await vault.read();
@@ -103,11 +105,40 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
       const fileRoot=flags.root;
       if(isFileReadMode(mode)&&!validFileReadRoot(fileRoot))throw new Error('File-read mode requires one explicit non-root Linux --root');
       if(!isFileReadMode(mode)&&fileRoot!==undefined)throw new Error('--root requires a file-read mode');
+      if(expectedFileRootIdentity!==undefined&&!isFileReadMode(mode))
+        throw new Error('Automatic files approval requires a file-read mode');
+      if(requireFilesAutoApproval&&expectedFileRootIdentity===undefined)
+        throw new Error('Automatic files approval requires the expected root identity');
       if(record.peers.length>=32&&!record.peers.some(peer=>peer.fingerprint===fingerprint))
         throw new Error('Maximum 32 encryption peers');
       const tools=parseE2eePeerTools(mode,flags.tools);
-      const fileScope=isFileReadMode(mode)
-        ?{fileRoot,fileRootIdentity:await captureFileReadRootIdentity(fileRoot),fileGrantId:randomUUID()}:{};
+      let fileScope={};
+      if(isFileReadMode(mode)){
+        // Recapture under the vault mutation. Comparing after capture but
+        // before write closes the replaced-directory race for automatic grants.
+        const captured=await captureFileReadRootIdentity(fileRoot);
+        if(expectedFileRootIdentity!==undefined){
+          assertAutoFileGrant({expectedFileRootIdentity,capturedFileRootIdentity:captured,
+            mode,root:fileRoot,tools});
+          // Re-read the owner policy under the mutation. A disabled policy or
+          // a changed mode/root must not inherit an earlier consent prompt.
+          let policy;
+          try{policy=await requireFilesPolicy({directory});}
+          catch{throw new Error('files_policy_unavailable');}
+          if(policy.mode!==mode||policy.root!==fileRoot||
+              policy.rootIdentity!==captured||
+              !FILE_READ_TOOLS.every(name=>policy.tools.includes(name)))
+            throw new Error('files_policy_scope_changed');
+          if(requireFilesAutoApproval){
+            // A concurrent revoke removes the allowlist entry and records a
+            // denial. An automatic grant must not recreate that access after
+            // the owner revoked the browser.
+            const decision=await filesPolicyDecision(fingerprint,{directory});
+            if(decision?.allowed!==true)throw new Error('files_policy_auto_approval_revoked');
+          }
+        }
+        fileScope={fileRoot,fileRootIdentity:captured,fileGrantId:randomUUID()};
+      }
       const peer={fingerprint,publicKey,mode,peerGrantId:randomUUID(),...(tools?{tools}:{}),...fileScope,
         label:String(flags.label||'Trusted client').slice(0,80)};
       record.peers=[...record.peers.filter(item=>item.fingerprint!==fingerprint),peer];

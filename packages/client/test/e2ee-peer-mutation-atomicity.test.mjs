@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createE2eeIdentity} from '../src/agent-e2ee-crypto.mjs';
 import {manageE2eePeer,e2eePairingBinding} from '../src/cli/e2ee-identity.mjs';
+import {FILE_READ_TOOLS} from '../src/e2ee-file-read-policy.mjs';
+import {disableFilesPolicy,rememberFilesBrowser,requireFilesPolicy,setFilesPolicy} from '../src/cli/e2ee-files-policy.mjs';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const config={deviceId:'aaaaaaaa-1111-4111-8111-111111111111',
@@ -226,6 +228,40 @@ test('file-read approval stores an explicit root without widening or replacing o
     assert.deepEqual(peers[1].tools,['list_directory','read_binary']);
     await manageE2eePeer(config,'revoke',{fingerprint:file.fingerprint},options);
     assert.deepEqual(vault.get().peers,[previous]);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('automatic files grants recheck the local policy and exact five tools at vault write',
+  {skip:process.platform!=='linux'},async()=>{
+  const {mkdir,realpath}=await import('node:fs/promises');
+  const directory=await realpath(await mkdtemp(path.join(tmpdir(),'remcp-files-policy-grant-')));
+  try{
+    const file=await createE2eeIdentity();
+    const root=path.join(directory,'approved');await mkdir(root);
+    await setFilesPolicy({root,mode:'files-read-isolated',rememberBrowser:true},{directory});
+    const policy=await requireFilesPolicy({directory});
+    const vault=fakeVault({version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
+      identity:{publicKey:'test-device-only'},peers:[]});
+    const flagsFor={...flags(file),mode:policy.mode,root:policy.root,tools:FILE_READ_TOOLS.join(',')};
+    const options={directory,vault,expectedFileRootIdentity:policy.rootIdentity};
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,
+      {...options,expectedFileRootIdentity:'0'.repeat(64)}),/scope_unavailable/);
+    await assert.rejects(manageE2eePeer(config,'trust',{...flagsFor,tools:'list_directory'},options),
+      /scope_unavailable/);
+    disableFilesPolicy({directory});
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,options),/files_policy_unavailable/);
+    assert.equal(vault.stats().writes,0,'failed scope checks never touch owner trust');
+    await setFilesPolicy({root,mode:policy.mode,rememberBrowser:true},{directory});
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,
+      {...options,requireFilesAutoApproval:true}),/auto_approval_revoked/);
+    assert.equal(vault.stats().writes,0);
+    rememberFilesBrowser(file.fingerprint,{directory});
+    await manageE2eePeer(config,'trust',flagsFor,{...options,requireFilesAutoApproval:true});
+    const peer=vault.get().peers[0];
+    assert.equal(peer.mode,policy.mode);
+    assert.equal(peer.fileRoot,root);
+    assert.equal(peer.fileRootIdentity,policy.rootIdentity);
+    assert.deepEqual(peer.tools,FILE_READ_TOOLS);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 

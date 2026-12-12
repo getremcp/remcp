@@ -1,10 +1,12 @@
 {
-  "version": "0.2.294",
-  "title": "Steadier AI chat under rate limits and cleaner conversation history.",
+  "version": "0.2.295",
+  "title": "Automatic encrypted-files approval with a device-selected scope.",
   "changes": [
-    "Split hosted AI status polling from chat admission: status uses a separate 60/minute budget, while chat and approvals keep the stricter 10/minute budget. A status refresh can no longer consume the chat allowance and trigger 429.",
-    "Keep the active conversation mounted and readable when status is temporarily rate-limited or unavailable; a failed send now retains the user turn in the visible chat and in local history instead of making the conversation disappear.",
-    "Show retained chats across model changes within the same AI source, and compact the chat/session controls so the conversation no longer opens with oversized empty panels.",
-    "Keep reasoning levels hidden until the hosted provider key has Responses API access; the current key is limited to Chat Completions and rejected the reasoning transport."
+    "Add a private one-time remcp e2ee files-allow policy on the Linux device. It fixes the exact root, mode and five read-only tools; the browser and relay cannot choose or widen them.",
+    "The Files page now derives the browser key/fingerprint and device fingerprint automatically. The first browser requires one local Allow dialog showing the browser fingerprint, exact root, mode and tools; no codes, root fields or fingerprint copying.",
+    "Remembered browsers reconnect without another prompt. Revoke removes the remembered browser and records a denial so automatic approval cannot recreate the grant.",
+    "Return the approved files scope only inside authenticated HPKE; pin the device fingerprint only after a successful encrypted catalog/listing proof.",
+    "Keep the existing root-identity, isolated-worker, runtime-attestation, revocation and no-TLS-fallback gates.",
+    "Includes the 0.2.294 hosted status/chat rate-limit split and conversation-preservation fixes."
   ]
 }
