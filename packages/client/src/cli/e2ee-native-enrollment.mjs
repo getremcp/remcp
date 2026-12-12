@@ -130,8 +130,9 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
         // A policy that vanished or changed its root between the two reads is
         // not an approvable scope. Only an allowlisted/denied browser reaches
         // the visible dialog; unknown keys are explicitly approved below.
-        if(!decision||decision.enabled===false||decision.reason==='policy_unavailable'||
-            decision.reason==='disabled'||decision.reason==='invalid_fingerprint')return;
+        if(!decision||decision.enabled===false||decision.denied===true||
+            decision.reason==='policy_unavailable'||decision.reason==='disabled'||
+            decision.reason==='invalid_fingerprint'||decision.reason==='denied')return;
         const persist=(selected,automatic=false)=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
           fingerprint:request.fingerprint,'public-key':request.publicKey,
           mode:selected.mode,root:selected.root,tools:FILE_READ_TOOLS.join(','),

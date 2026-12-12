@@ -8,7 +8,7 @@ import process from 'node:process';
 import {configDir} from './env.mjs';
 import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode} from '../e2ee-enrollment-code.mjs';
-import {requireFilesPolicy} from './e2ee-files-policy.mjs';
+import {filesPolicyDecision,requireFilesPolicy} from './e2ee-files-policy.mjs';
 import {FILE_READ_TOOLS} from '../e2ee-file-read-policy.mjs';
 
 const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000;
@@ -67,6 +67,8 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
               // The local files policy is the sole authority for root, mode
               // and tools. A browser/relay-supplied value is never consulted.
               if(process.platform!=='linux')throw unavailable();
+              const decision=await filesPolicyDecision(intent.fingerprint,{directory});
+              if(decision.denied===true)throw unavailable();
               const policy=await requireFilesPolicy({directory});
               return grant(config,'trust',{
                 fingerprint:intent.fingerprint,'public-key':intent.publicKey,

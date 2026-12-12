@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.297 — 2026-12-12
+
+- No runtime source change; release metadata for the revoked-files-browser denial fix.
+
 ## 0.2.296 — 2026-12-12
 
 - No runtime source change; release metadata for the encrypted-files enrollment validator fix.

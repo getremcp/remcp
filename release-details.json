@@ -1,9 +1,9 @@
 {
-  "version": "0.2.296",
-  "title": "Fix automatic encrypted-files enrollment reaching the paired device.",
+  "version": "0.2.297",
+  "title": "Revoked files browsers stay revoked.",
   "changes": [
-    "Accept the device-local files enrollment permission in the owner relay validator. 0.2.295 rejected the public files intent before it reached the device, so the first Allow dialog could not appear.",
-    "Keep relay authorization opaque: the intent still carries no root, mode or tools, and the device policy remains the only source of the approved scope.",
-    "Add a transport regression test that the files intent is forwarded and that unknown permissions still fail closed."
+    "Refuse a files enrollment whose browser fingerprint is in the local denial list, without a native dialog and without an OS-vault grant. The previous path still showed an approvable dialog for a revoked key.",
+    "Apply the same denial check to the owner-local approval socket so a revoked fingerprint cannot be re-granted through the CLI path.",
+    "Keep explicit re-approval possible only with a new browser key (clear the browser's local encryption identity), never by replaying a revoked key."
   ]
 }
