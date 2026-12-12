@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.298 — 2026-12-12
+
+- No runtime source change; release metadata for Stripe webhook retry and production-mode hardening.
+
 ## 0.2.297 — 2026-12-12
 
 - No runtime source change; release metadata for the revoked-files-browser denial fix.

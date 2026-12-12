@@ -1,9 +1,10 @@
 {
-  "version": "0.2.297",
-  "title": "Revoked files browsers stay revoked.",
+  "version": "0.2.298",
+  "title": "Billing webhook retry and production-mode hardening.",
   "changes": [
-    "Refuse a files enrollment whose browser fingerprint is in the local denial list, without a native dialog and without an OS-vault grant. The previous path still showed an approvable dialog for a revoked key.",
-    "Apply the same denial check to the owner-local approval socket so a revoked fingerprint cannot be re-granted through the CLI path.",
-    "Keep explicit re-approval possible only with a new browser key (clear the browser's local encryption identity), never by replaying a revoked key."
+    "Return 400 billing_webhook_rejected for signed events that are structurally invalid or conflict with an existing owner/mapping, instead of retrying them forever as 503. Database, Stripe API, timeout and explicitly retryable mapping failures keep 503 billing_webhook_retry.",
+    "Refuse to start Billing with NODE_ENV=production and a non-live Stripe mode.",
+    "Document the outage policy: persisted signed invoice/subscription state keeps existing paid access during a Stripe outage; new Checkout and Portal requests fail closed; bounded operator replay is the recovery path.",
+    "Add route, service and regression tests for both response classes and the production guard."
   ]
 }
