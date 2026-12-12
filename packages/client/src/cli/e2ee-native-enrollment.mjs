@@ -11,10 +11,13 @@ import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode,ENROLL_TTL_MS} from '../e2ee-enrollment-code.mjs';
 import {autoApproveDecision} from './e2ee-auto-approve.mjs';
 import {requireFilesPolicy,filesPolicyDecision,rememberFilesBrowser} from './e2ee-files-policy.mjs';
+import {
+  desktopScopeLabel,desktopToolsForScope,readDesktopPolicy,rememberDesktopBrowser,
+  desktopPolicyDecision,DESKTOP_FULL_SCOPE,
+} from './e2ee-desktop-policy.mjs';
 import {FILE_READ_TOOLS,isFileReadMode,validFileReadRoot} from '../e2ee-file-read-policy.mjs';
 
-export const DESKTOP_E2EE_TOOLS=Object.freeze(['get_system_info','desktop_webrtc_offer',
-  'desktop_webrtc_status','desktop_webrtc_control','desktop_webrtc_heartbeat','desktop_webrtc_stop']);
+export const DESKTOP_E2EE_TOOLS=desktopToolsForScope(DESKTOP_FULL_SCOPE);
 
 export const AI_DESKTOP_E2EE_TOOLS=Object.freeze([...DESKTOP_E2EE_TOOLS,
   'computer_snapshot','computer_action','list_windows','window_action','launch_app',
@@ -103,11 +106,33 @@ export async function nativeFilesEnrollmentDialog({fingerprint,root,mode,tools=F
   return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel:'Allow files',canExecute});
 }
 
+// Desktop control never uses a typed code when the owner enabled a device-local
+// policy. The first unknown browser still needs ONE visible Allow that shows the
+// device-selected scope; a remembered browser reconnects without another dialog.
+export async function nativeDesktopEnrollmentDialog({fingerprint,scope,label},
+{platform=process.platform,environment=process.env,signal,spawnChild=spawn,
+  canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
+}={}){
+  if(!/^[a-f0-9]{64}$/.test(fingerprint))return false;
+  let description;
+  try{description=desktopScopeLabel(scope);}catch{return false;}
+  const message='Allow this browser to connect to this computer?\n\nBrowser key (SHA-256):\n'+
+    fingerprint+'\n\n'+(label?'Browser: '+label+'\n\n':'')+'Device-selected scope:\n'+description+
+    '\n\nThis computer chose the scope. The browser and ReMCP relay cannot widen it. '+
+    'A live screen session still starts only from an explicit Connect, and Stop stays available.\n'+
+    'Allow only if you started this request.';
+  return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel:'Allow desktop',canExecute});
+}
+
+
 export function startNativeE2eeEnrollment({endpoint,config,directory,
   confirm=nativeEnrollmentDialog,filesConfirm=nativeFilesEnrollmentDialog,
+  desktopConfirm=nativeDesktopEnrollmentDialog,
   grant=manageE2eePeer,autoApprove=autoApproveDecision,platform=process.platform,
   filesPolicy=requireFilesPolicy,filesDecision=filesPolicyDecision,
-  rememberFiles=rememberFilesBrowser}={}){
+  rememberFiles=rememberFilesBrowser,
+  desktopPolicy=readDesktopPolicy,desktopDecision=desktopPolicyDecision,
+  rememberDesktop=rememberDesktopBrowser}={}){
   let active=null,activeCode=null,closed=false;
   endpoint.setEnrollmentCancelHandler(code=>{
     if(activeCode===code)active?.abort();
@@ -161,7 +186,62 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
         if(current.rememberBrowser){try{await rememberFiles(intent.fingerprint,{directory});}catch{}}
         return;
       }
-      const assistant=intent.permission==='assistant',desktop=assistant||intent.permission==='desktop';
+      const desktopRequested=intent.permission==='desktop';
+      if(desktopRequested){
+        // A device-local desktop policy can replace the per-browser comparison
+        // dialog for the owner's own browsers. It never applies to AI clients.
+        let policy;
+        try{policy=await desktopPolicy({directory});}
+        catch{
+          // A malformed or unreadable policy must not fall back to the wider
+          // per-browser desktop dialog; the owner repairs it locally.
+          return;
+        }
+        if(policy?.configured&&policy.enabled){
+          let decision;
+          try{decision=await desktopDecision(intent.fingerprint,{directory});}catch{return;}
+          if(!decision||decision.enabled===false||decision.denied===true||
+              decision.reason==='policy_unavailable'||decision.reason==='disabled'||
+              decision.reason==='invalid_fingerprint'||decision.reason==='denied')return;
+          const persist=(selected,{remembered=false,automatic=false}={})=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
+            fingerprint:request.fingerprint,'public-key':request.publicKey,
+            mode:'control',tools:desktopToolsForScope(selected.scope).join(','),
+            label:'Browser desktop (local policy)',
+          },{directory,expectedDeviceKey:request.devicePublicKey,
+            desktopScope:{input:selected.scope.input===true,clipboard:selected.scope.clipboard===true},
+            ...(remembered?{requireDesktopPolicyAutoApproval:true}:{requireDesktopPolicyScope:true}),
+            ...(automatic?{requireDesktopPolicyScope:true}:{}),...approval}));
+          // A remembered, non-denied browser reconnects without another dialog.
+          // The policy must explicitly opt in; allowlist membership alone is not
+          // enough. Unknown keys never reach this branch.
+          if(decision.allowed===true&&policy.rememberBrowser){
+            await persist(policy,{remembered:true});
+            return;
+          }
+          // The explicit owner auto-approve setting still removes the dialog,
+          // but it can never widen this policy's device-selected scope.
+          const auto=autoApprove(intent.fingerprint);
+          if(auto===true||auto?.enabled===true){
+            await persist(policy,{automatic:true});
+            return;
+          }
+          if(!await desktopConfirm({fingerprint:intent.fingerprint,scope:policy.scope,
+            label:'Desktop control browser'},{signal:controller.signal,platform})||
+            controller.signal.aborted||closed)return;
+          // Re-read after the visible dialog. A concurrent desktop-off or scope
+          // change must not inherit the earlier prompt's authority.
+          let current;
+          try{current=await desktopPolicy({directory});}catch{return;}
+          if(!current?.enabled||current.scope.input!==policy.scope.input||
+              current.scope.clipboard!==policy.scope.clipboard||
+              desktopToolsForScope(current.scope).join(',')!==desktopToolsForScope(policy.scope).join(','))return;
+          await persist(current);
+          // Remember only after the owner-visible grant has been persisted.
+          if(current.rememberBrowser){try{await rememberDesktop(intent.fingerprint,{directory});}catch{}}
+          return;
+        }
+      }
+      const assistant=intent.permission==='assistant',desktop=assistant||desktopRequested;
       const persist=()=>endpoint.approveEnrollment(code,(request,approval)=>grant(config,'trust',{
         fingerprint:request.fingerprint,'public-key':request.publicKey,
         mode:desktop?'control':'read',tools:(assistant?AI_DESKTOP_E2EE_TOOLS:desktop?DESKTOP_E2EE_TOOLS:['get_system_info']).join(','),

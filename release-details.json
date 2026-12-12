@@ -1,10 +1,11 @@
 {
-  "version": "0.2.299",
-  "title": "Stop advertising unverified hosted reasoning.",
+  "version": "0.2.300",
+  "title": "Automatic encrypted desktop policy with device-selected scope.",
   "changes": [
-    "Remove the legacy generic reasoningEfforts field from the hosted status response. Hosted chat is MCP-action-only, and the active transport cannot serve reasoned tool calls while the mounted key lacks api.responses.write.",
-    "Keep reasoning capability only in the separately gated chatMcpReasoningEfforts, which stays [\"none\"] until the Responses key scope and native tool-call continuation are proven end-to-end.",
-    "Update the cabinet allowance parser, QA fixture and regression tests so no UI or client treats the generic list as available.",
-    "Document the live restricted-key probe: /v1/models and plain Chat Completions pass; /v1/responses returns 401 missing scope; Chat Completions with function tools rejects non-none reasoning."
+    "Add a private one-time remcp e2ee desktop-allow [--view-only] [--no-clipboard] [--remember-browser] policy. The device selects screen-only, screen+input and clipboard; the browser and relay cannot widen it.",
+    "First browser trust shows one native Allow with the browser key and device-selected scope, no code. Remembered keys reconnect without another prompt; revoke/deny removes the allowlist entry and records a denial.",
+    "Enforce view-only and clipboard-less grants on the encrypted control RPC, offer and catalog, not only in UI. Unknown keys remain fail-closed.",
+    "Add browser view-only support, honest labels and a documented media/E2EE audit (HPKE signaling, DTLS-SRTP video, TURN metadata, revocation/lease limits).",
+    "Remove the silent desktop-to-read downgrade for headless/CLI approval; a desktop request now uses the exact local desktop policy or is refused."
   ]
 }

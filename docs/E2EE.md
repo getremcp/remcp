@@ -53,6 +53,54 @@ where that risk is acceptable. E2EE, device pinning, revocation and native
 Stop remain enforced. The setting defaults to off, and a malformed or
 group-readable settings file fails closed.
 
+### Device-local desktop-control policy
+
+The owner can replace per-browser desktop comparison dialogs with a
+device-selected desktop scope. This is the desktop analogue of the files
+policy and never applies to AI `assistant` grants:
+
+```sh
+remcp e2ee desktop-allow [--view-only] [--no-clipboard] [--remember-browser]
+remcp e2ee desktop-status
+remcp e2ee desktop-off
+```
+
+`desktop-allow` prints the exact scope and requires typing `APPROVE`. The
+default scope is screen viewing plus mouse, keyboard and clipboard. `--view-only`
+grants no input RPC and no clipboard; `--no-clipboard` keeps input but refuses
+clipboard reads and writes inside the authenticated control RPC. The browser and
+hosted relay cannot choose or widen the scope. `--remember-browser` lets a
+browser fingerprint that already received a visible grant be auto-approved on a
+later enrollment without another dialog. `desktop-off` requires typing `DISABLE`, keeps the stored scope,
+and leaves existing OS-vault grants in place; revoke each browser separately.
+
+A first request from an unknown browser key needs ONE visible native Allow
+showing the browser key and the device-selected scope, unless the owner
+explicitly enabled auto-approve. This path does not
+use a four-part comparison code. A fingerprint remembered by the policy
+reconnects without a dialog, but only while the policy remains enabled and the
+browser is still on the allowlist. The existing `auto-approve-on` setting still
+removes the dialog, but with an enabled policy it can only grant the
+device-selected scope and rechecks the policy and denial at vault write.
+Revoking a browser removes it from both
+private policies and records its fingerprint in the local denial list, so a
+remembered or automatic path cannot recreate the grant. A malformed, linked or
+group-readable policy fails closed; it never falls back to a wider dialog grant.
+Without a configured policy, the existing per-browser comparison dialog and
+full desktop scope are unchanged.
+
+Scope is enforced at the encrypted device endpoint, not only in the browser
+catalog. A view-only grant refuses `input_control:true` and the
+`desktop_webrtc_control` RPC before any native input handler. A clipboard-less
+grant refuses `kind:"clipboard"` inside that RPC. Screen offer, status,
+heartbeat and Stop remain available. A live session still needs an explicit
+browser Connect; Stop, the 45-second viewer lease and native process exit
+remain authoritative. Changing the policy affects new enrollments only;
+existing OS-vault grants keep their stored scope until the owner revokes and
+re-approves that browser. This development policy does not change OS screen
+permission, the optional native media worker installation, or the browser
+application-delivery trust boundary.
+
 For advanced manual enrollment or recovery, the paired owner may run `remcp e2ee init` and independently compare the full fingerprint. Re-pairing changes the key binding and requires explicit `remcp e2ee rotate` and fresh peer trust.
 
 On the computer hosting the AI MCP client:
@@ -271,6 +319,43 @@ The browser crypto endpoint depends on the integrity of the application JavaScri
 For native screen capture, install the optional source-only worker with `remcp desktop install --python <absolute path to trusted Python 3.11–3.14>`. Dependencies install into an owner-private virtual environment using the package's pinned wheel hashes. macOS Screen Recording, the Windows interactive desktop and Linux Wayland portal consent remain required. X11 uses the logged-in owner's local display and private Xauthority file; remote displays and XWayland overrides are refused. Installation does not start capture. `remcp desktop status` reports availability; `remcp desktop off` disables media.
 
 Screen preview selects encrypted control for the owner. A standard connection requires its own explicit confirmation scoped to the current account and device. Opening the page or navigating to a standard deep link grants neither the standard transport nor capture. Starting any control session still requires separate owner consent. SDP and input commands travel through HPKE. Native WebRTC uses DTLS-SRTP; TURN relays media packets. ICE server allocation uses authenticated HTTPS. Control requires the same active native session and increasing sequence numbers. The peer-binding candidate also requires the same authenticated HPKE client fingerprint for native control and heartbeat; ordinary TLS requests and another enrolled peer cannot take over that session. An independently authorized Stop remains available for recovery. This candidate requires the updated agent and a runtime explicitly negotiating the `remcp/native-control-peer` capability at version 1. Unknown or absent capability fails closed before encrypted offer, control or heartbeat dispatch, including before TURN allocation. A hosted input-enabled offer with private ICE but no authenticated peer is refused by the updated runtime. Authorized recovery Stop and ordinary local stdio remain available. Older installations are not evidence of this safeguard. Stop closes the media worker, waits for its process exit and queued input completion, and rejects subsequent input. Clipboard reads preserve exact text and reject values exceeding the bounded transfer limit.
+
+## Live media audit and limits
+
+A source audit of this revision confirms the following, and no more:
+
+- **Signaling and input:** the browser's offer, answer SDP, ICE metadata, control
+  input and heartbeat travel as opaque HPKE tool payloads from the enrolled
+  browser key to the device key. The relay sees ciphertext, routing and packet
+  sizes.
+- **Media transport:** WebRTC video is protected by DTLS-SRTP between the
+  browser and the device worker. A TURN server relays media packets and learns
+  peer IP addresses and traffic volume, but receives ciphertext. TURN
+  credentials are issued over authenticated HTTPS to the paired device and are
+  scoped to a reserved session.
+- **Peer binding:** an input-enabled hosted offer requires the authenticated
+  `remcp/native-control-peer` capability plus the same HPKE client fingerprint
+  on control and heartbeat. A TLS-only or different enrolled peer cannot take
+  over that session. Stop remains available for recovery.
+- **Pinning:** the browser saves the device fingerprint only after an
+  authenticated encrypted round trip. A changed device key, changed browser key
+  or account/device mismatch fails closed and requires fresh local approval.
+  The runtime boot epoch changes on restart; stale packets fail.
+- **Revocation during a live session:** every control, heartbeat and offer is
+  re-authenticated against the current OS-vault peer. Revoking the key stops
+  lease renewal; the native viewer lease expires after at most 45 seconds and
+  the worker is shut down. Revoking through `remcp e2ee revoke` also reloads a
+  managed agent. The browser observes a failed heartbeat and attempts Stop.
+  Revocation cannot undo an input event or frame already delivered.
+- **No session ratchet:** each HPKE message uses a fresh sender encapsulation
+  and nonce, but the recipient long-term key is not ratcheted. There is no
+  recipient-compromise forward secrecy, no post-quantum protection and no
+  claim that a compromised browser or native endpoint is contained. The
+  browser application JavaScript remains trusted.
+- **No device-side per-session Start dialog:** the explicit browser Connect and
+  the device-local grant are the consent boundary. Adding a second native
+  dialog per session would reduce convenience without changing the authority
+  an already-approved browser key holds.
 
 ## Strict policy and revocation
 

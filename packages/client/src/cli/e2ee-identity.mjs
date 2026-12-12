@@ -4,6 +4,7 @@ import {createE2eeVault} from './e2ee-vault.mjs';
 import {withE2eeVaultMutation} from './e2ee-vault-lock.mjs';
 import {configDir} from './env.mjs';
 import {requireFilesPolicy,filesPolicyDecision} from './e2ee-files-policy.mjs';
+import {requireDesktopPolicy,desktopPolicyDecision,desktopToolsForScope} from './e2ee-desktop-policy.mjs';
 import {isFileReadMode,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity,assertAutoFileGrant,validWindowsFileReadGrant,WINDOWS_FILE_READ_MODE} from '../e2ee-file-read-policy.mjs';
 
 export function e2eePairingBinding(config){
@@ -72,7 +73,9 @@ export function parseE2eePeerTools(mode,raw) {
   return tools;
 }
 export async function manageE2eePeer(config,action,flags,{directory=configDir,expectedDeviceKey,
-  expectedFileRootIdentity,requireFilesAutoApproval=false,signal,assertActive,beginCommit,
+  expectedFileRootIdentity,requireFilesAutoApproval=false,desktopScope,
+  requireDesktopPolicyAutoApproval=false,requireDesktopPolicyScope=false,
+  signal,assertActive,beginCommit,
   vault=createE2eeVault({directory})}={}) {
   if(!['trust','peers','revoke'].includes(action))throw new Error('Unknown E2EE peer action');
   const perform=async()=>{
@@ -109,6 +112,16 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
         throw new Error('Automatic files approval requires a file-read mode');
       if(requireFilesAutoApproval&&expectedFileRootIdentity===undefined)
         throw new Error('Automatic files approval requires the expected root identity');
+      if(desktopScope!==undefined){
+        if(mode!=='control'||!desktopScope||typeof desktopScope!=='object'||Array.isArray(desktopScope)||
+            Object.keys(desktopScope).sort().join(',')!=='clipboard,input'||
+            typeof desktopScope.input!=='boolean'||typeof desktopScope.clipboard!=='boolean')
+          throw new Error('Desktop scope requires an explicit control grant');
+        if(desktopScope.input===false&&desktopScope.clipboard!==false)
+          throw new Error('Clipboard requires desktop input scope');
+      }
+      if((requireDesktopPolicyAutoApproval||requireDesktopPolicyScope)&&desktopScope===undefined)
+        throw new Error('Automatic desktop approval requires the expected scope');
       if(record.peers.length>=32&&!record.peers.some(peer=>peer.fingerprint===fingerprint))
         throw new Error('Maximum 32 encryption peers');
       const tools=parseE2eePeerTools(mode,flags.tools);
@@ -139,7 +152,27 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
         }
         fileScope={fileRoot,fileRootIdentity:captured,fileGrantId:randomUUID()};
       }
-      const peer={fingerprint,publicKey,mode,peerGrantId:randomUUID(),...(tools?{tools}:{}),...fileScope,
+      if(requireDesktopPolicyAutoApproval||requireDesktopPolicyScope){
+        // Re-read the device-local desktop policy under the vault mutation.
+        // A concurrent desktop-off, scope change or revoke must not inherit an
+        // earlier consent dialog or recreate a denied browser.
+        let policy;
+        try{policy=await requireDesktopPolicy({directory});}
+        catch{throw new Error('desktop_policy_unavailable');}
+        if(policy.scope.input!==desktopScope.input||policy.scope.clipboard!==desktopScope.clipboard)
+          throw new Error('desktop_policy_scope_changed');
+        const expectedTools=desktopToolsForScope(policy.scope).join(',');
+        const actualTools=Array.isArray(tools)?tools.join(','):'';
+        if(expectedTools!==actualTools)throw new Error('desktop_policy_scope_changed');
+        const decision=await desktopPolicyDecision(fingerprint,{directory});
+        // A denial always wins. Allowlist membership is required only for the
+        // remembered-key path; auto-approve is its own explicit owner setting.
+        if(decision?.denied===true)throw new Error('desktop_policy_auto_approval_revoked');
+        if(requireDesktopPolicyAutoApproval&&decision?.allowed!==true)
+          throw new Error('desktop_policy_auto_approval_revoked');
+      }
+      const peer={fingerprint,publicKey,mode,peerGrantId:randomUUID(),...(tools?{tools}:{}),
+        ...(desktopScope?{desktopScope}:{}),...fileScope,
         label:String(flags.label||'Trusted client').slice(0,80)};
       record.peers=[...record.peers.filter(item=>item.fingerprint!==fingerprint),peer];
     }

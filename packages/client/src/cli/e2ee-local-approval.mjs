@@ -9,6 +9,7 @@ import {configDir} from './env.mjs';
 import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode} from '../e2ee-enrollment-code.mjs';
 import {filesPolicyDecision,requireFilesPolicy} from './e2ee-files-policy.mjs';
+import {requireDesktopPolicy,desktopToolsForScope} from './e2ee-desktop-policy.mjs';
 import {FILE_READ_TOOLS} from '../e2ee-file-read-policy.mjs';
 
 const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000;
@@ -76,6 +77,20 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
                 label:'Browser files (local approval)',
               },{directory,expectedDeviceKey:intent.devicePublicKey,
                 expectedFileRootIdentity:policy.rootIdentity,...approval});
+            }
+            if(intent.permission==='desktop'){
+              // The device-local desktop policy is the sole authority for the
+              // screen/input/clipboard scope. Never silently downgrade a
+              // desktop request to a read grant on the headless CLI path.
+              const policy=await requireDesktopPolicy({directory});
+              return grant(config,'trust',{
+                fingerprint:intent.fingerprint,'public-key':intent.publicKey,
+                mode:'control',tools:desktopToolsForScope(policy.scope).join(','),
+                label:'Browser desktop (local approval)',
+              },{directory,expectedDeviceKey:intent.devicePublicKey,
+                desktopScope:{input:policy.scope.input===true,clipboard:policy.scope.clipboard===true},
+                requireDesktopPolicyScope:true,
+                ...approval});
             }
             return grant(config,'trust',{
               fingerprint:intent.fingerprint,'public-key':intent.publicKey,

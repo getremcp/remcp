@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.300 — 2026-12-12
+
+- No runtime source change; release metadata for the device-local desktop-control policy and E2EE media audit.
+
 ## 0.2.299 — 2026-12-12
 
 - No runtime source change; release metadata for the hosted reasoning status-contract fix.

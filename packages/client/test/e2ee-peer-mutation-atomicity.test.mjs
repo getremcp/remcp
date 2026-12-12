@@ -7,6 +7,10 @@ import {createE2eeIdentity} from '../src/agent-e2ee-crypto.mjs';
 import {manageE2eePeer,e2eePairingBinding} from '../src/cli/e2ee-identity.mjs';
 import {FILE_READ_TOOLS} from '../src/e2ee-file-read-policy.mjs';
 import {disableFilesPolicy,rememberFilesBrowser,requireFilesPolicy,setFilesPolicy} from '../src/cli/e2ee-files-policy.mjs';
+import {
+  DESKTOP_VIEW_TOOLS,disableDesktopPolicy,rememberDesktopBrowser,setDesktopPolicy,
+} from '../src/cli/e2ee-desktop-policy.mjs';
+import {denyAutoApprove} from '../src/cli/e2ee-auto-approve.mjs';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const config={deviceId:'aaaaaaaa-1111-4111-8111-111111111111',
@@ -262,6 +266,45 @@ test('automatic files grants recheck the local policy and exact five tools at va
     assert.equal(peer.fileRoot,root);
     assert.equal(peer.fileRootIdentity,policy.rootIdentity);
     assert.deepEqual(peer.tools,FILE_READ_TOOLS);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('automatic desktop grants recheck the device policy, exact scope and denial at vault write',async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'remcp-desktop-policy-grant-'));
+  try{
+    const browser=await createE2eeIdentity();
+    const viewScope={input:false,clipboard:false};
+    await setDesktopPolicy({scope:viewScope,rememberBrowser:true},{directory});
+    const vault=fakeVault({version:1,deviceId:config.deviceId,pairing:e2eePairingBinding(config),
+      identity:{publicKey:'test-device-only'},peers:[]});
+    const flagsFor={...flags(browser),mode:'control',tools:DESKTOP_VIEW_TOOLS.join(',')};
+    const options={directory,vault,desktopScope:viewScope,requireDesktopPolicyScope:true};
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,
+      {...options,desktopScope:{input:true,clipboard:true}}),/desktop_policy_scope_changed/);
+    await assert.rejects(manageE2eePeer(config,'trust',
+      {...flagsFor,tools:'get_system_info,desktop_webrtc_control'},options),
+    /desktop_policy_scope_changed/);
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,
+      {directory,vault,requireDesktopPolicyScope:true}),/expected scope/);
+    disableDesktopPolicy({directory});
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,options),
+      /desktop_policy_unavailable/);
+    assert.equal(vault.stats().writes,0,'failed desktop scope checks never touch owner trust');
+    await setDesktopPolicy({scope:viewScope,rememberBrowser:true},{directory});
+    await assert.rejects(manageE2eePeer(config,'trust',flagsFor,
+      {...options,requireDesktopPolicyAutoApproval:true}),/auto_approval_revoked/);
+    assert.equal(vault.stats().writes,0);
+    const denied=await createE2eeIdentity();
+    denyAutoApprove(denied.fingerprint,{directory});
+    await assert.rejects(manageE2eePeer(config,'trust',
+      {...flags(denied),mode:'control',tools:DESKTOP_VIEW_TOOLS.join(',')},options),
+    /auto_approval_revoked/,'a denied fingerprint always blocks the grant');
+    rememberDesktopBrowser(browser.fingerprint,{directory});
+    await manageE2eePeer(config,'trust',flagsFor,{...options,requireDesktopPolicyAutoApproval:true});
+    const peer=vault.get().peers[0];
+    assert.equal(peer.mode,'control');
+    assert.deepEqual(peer.tools,DESKTOP_VIEW_TOOLS);
+    assert.deepEqual(peer.desktopScope,viewScope);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 

@@ -26,8 +26,16 @@ const STOP_HEADROOM=512*1024, STOP_CALL_RESERVE=32, LIFECYCLE_CALL_RESERVE=64;
 const isLifecycle=request=>request?.method==='tools/call'&&LIFECYCLE_TOOLS.has(request.params?.name);
 const policyOf=peer=>JSON.stringify([peer.fingerprint,peer.publicKey,peer.mode,
   peer.tools===undefined?null:[...new Set(peer.tools)].sort(),peer.fileRoot??null,peer.fileRootIdentity??null,peer.fileGrantId??null,
+  peer.desktopScope?[peer.desktopScope.input===true,peer.desktopScope.clipboard===true]:null,
   peer.peerGrantId??null]);
 const validPeerGrantId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+// An absent scope is a legacy full desktop grant. An explicit scope narrows
+// input and clipboard inside the same encrypted control RPC; it never widens.
+const validDesktopScope=value=>value===undefined||Boolean(value&&typeof value==='object'&&
+  !Array.isArray(value)&&Object.keys(value).sort().join(',')==='clipboard,input'&&
+  typeof value.input==='boolean'&&typeof value.clipboard==='boolean');
+const desktopInputAllowed=peer=>peer.desktopScope?.input!==false;
+const desktopClipboardAllowed=peer=>desktopInputAllowed(peer)&&peer.desktopScope?.clipboard!==false;
 // readOnlyHint comes from the mutable runtime catalog, not an authority.
 // A read grant allows only specifically reviewed basic-status capabilities.
 // Never infer new read powers from a forged annotation or overbroad OS grant.
@@ -81,6 +89,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     if(closed||!peer||peer.fingerprint!==p.from||(!['read','control',WINDOWS_FILE_READ_MODE].includes(peer.mode)&&!isFileReadMode(peer.mode))||
         typeof peer.publicKey!=='string'||
         (peer.peerGrantId!==undefined&&!validPeerGrantId(peer.peerGrantId))||
+        !validDesktopScope(peer.desktopScope)||
         (peer.tools!==undefined&&(!Array.isArray(peer.tools)||peer.tools.length>64||
           peer.tools.some(name=>typeof name!=='string'||!/^[_a-z0-9]{1,80}$/.test(name))))||
         (isFileReadMode(peer.mode)&&!validFileReadGrant(peer)))deny();
@@ -100,7 +109,8 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   // read-only peer needs a separately approved, local per-tool allowlist too.
   const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
     (peer.mode===WINDOWS_FILE_READ_MODE||!WINDOWS_FILE_READ_TOOLS.includes(tool.name))&&(isFileReadMode(peer.mode)?fileReadToolAllowed(tool,peer):peer.mode===WINDOWS_FILE_READ_MODE?validWindowsFileReadGrant(peer)&&WINDOWS_FILE_READ_TOOLS.includes(tool.name)&&tool.annotations?.readOnlyHint===true:peer.mode==='control'
-      ?(!peer.tools||peer.tools.includes(tool.name))
+      ?(!peer.tools||peer.tools.includes(tool.name))&&
+        (tool.name!=='desktop_webrtc_control'||desktopInputAllowed(peer))
       :(Array.isArray(peer.tools)&&peer.tools.includes(tool.name)&&
         READ_SAFE_E2EE_TOOLS.has(tool.name)&&
         tool.annotations?.readOnlyHint===true))));
@@ -161,6 +171,20 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     if(request.method==='tools/list')return {...catalog,tools};
     if(request.method!=='tools/call'||typeof request.params?.name!=='string'||
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
+    // Desktop scope is enforced on the arguments, not only on the catalog.
+    // The runtime maps one authenticated control RPC to OS input, so a
+    // view-only or clipboard-less grant must not reach the native handler.
+    if(peer.mode==='control'){
+      const name=request.params.name,args=request.params.arguments;
+      if(name==='desktop_webrtc_offer'&&args&&typeof args==='object'&&args.input_control===true&&
+          !desktopInputAllowed(peer))throw new Error('desktop_input_not_authorized');
+      if(name==='desktop_webrtc_control'){
+        if(!desktopInputAllowed(peer))throw new Error('desktop_input_not_authorized');
+        const input=args?.input;
+        if(input&&typeof input==='object'&&input.kind==='clipboard'&&!desktopClipboardAllowed(peer))
+          throw new Error('desktop_clipboard_not_authorized');
+      }
+    }
     const params={name:request.params.name,arguments:request.params.arguments};
     if(isFileReadMode(peer.mode)){
       assertFileReadArguments(params,peer);

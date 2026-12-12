@@ -12,6 +12,10 @@ import {
   DEFAULT_FILES_POLICY_MODE,FILES_POLICY_FILE,disableFilesPolicy,readFilesPolicy,
   revokeFilesBrowser,setFilesPolicy,
 } from './e2ee-files-policy.mjs';
+import {
+  DESKTOP_POLICY_FILE,desktopScopeLabel,desktopToolsForScope,
+  disableDesktopPolicy,readDesktopPolicy,revokeDesktopBrowser,setDesktopPolicy,
+} from './e2ee-desktop-policy.mjs';
 import {FILE_READ_MODE,ISOLATED_FILE_READ_MODE,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity} from '../e2ee-file-read-policy.mjs';
 
 async function typedConfirmation(question,expected,{interactive=Boolean(process.stdin.isTTY&&process.stdout.isTTY),ask}={}){
@@ -91,6 +95,61 @@ async function manageFilesPolicy(action,flags){
   }
   throw new Error('Unknown files policy action');
 }
+async function manageDesktopPolicy(action,flags){
+  if(action==='desktop-status'){
+    let policy=null,error=null;
+    try{policy=readDesktopPolicy();}catch{error='policy_unavailable';}
+    const auto=readAutoApprove();
+    console.log(JSON.stringify({
+      configured:policy?.configured===true,
+      enabled:policy?.enabled===true,
+      scope:policy?.scope??null,
+      scopeLabel:error?'policy malformed; desktop enrollment fails closed':
+        policy?desktopScopeLabel(policy.scope):'not configured; the per-browser comparison dialog grants full desktop scope',
+      tools:policy?.tools??null,
+      allowedBrowsers:policy?.allowedBrowsers.length??0,
+      rememberBrowser:policy?.rememberBrowser===true,
+      deniedBrowsers:auto.denied.length,
+      policyFile:DESKTOP_POLICY_FILE,
+      ...(error?{error}:{}),
+    },null,2));
+    return;
+  }
+  if(action==='desktop-allow'){
+    const viewOnly=flags['view-only']===true;
+    const scope={input:!viewOnly,clipboard:!viewOnly&&flags['no-clipboard']!==true};
+    const rememberBrowser=flags['remember-browser']===true;
+    let existing=null;
+    try{existing=readDesktopPolicy();}catch{/* Explicit desktop-allow repairs a malformed policy. */}
+    const sameScope=existing?.configured===true&&existing.scope.input===scope.input&&
+      existing.scope.clipboard===scope.clipboard;
+    // Omitting the flag creates an explicit no-memory policy. Changing the
+    // scope always requires a fresh per-browser Allow.
+    const allowedBrowsers=rememberBrowser&&sameScope?existing.allowedBrowsers:[];
+    console.log('Desktop-control policy scope:');
+    console.log('  screen: view (always)');
+    console.log('  input: '+(scope.input?'mouse, keyboard and text':'not granted (view only)'));
+    console.log('  clipboard: '+(scope.clipboard?'read and write inside the input session':'not granted'));
+    console.log('  tools: '+desktopToolsForScope(scope).join(', '));
+    console.log('  remembered browsers: '+allowedBrowsers.length);
+    console.log('  remember newly approved browsers: '+(rememberBrowser?'yes':'no'));
+    console.log('A live screen session still needs an explicit Connect in the browser; Stop and the 45-second lease remain enforced.');
+    await typedConfirmation('Type APPROVE to save this local desktop-control policy: ','APPROVE');
+    const policy=await setDesktopPolicy({scope,allowedBrowsers,rememberBrowser});
+    console.log(JSON.stringify({enabled:true,scope:policy.scope,scopeLabel:desktopScopeLabel(policy.scope),
+      tools:policy.tools,rememberBrowser:policy.rememberBrowser,allowedBrowsers:policy.allowedBrowsers.length,
+      next:'The first approval for each browser needs ONE local Allow dialog unless auto-approve is enabled. Existing vault grants are not changed.'},null,2));
+    return;
+  }
+  if(action==='desktop-off'){
+    await typedConfirmation('Type DISABLE to disable new encrypted desktop approvals (existing grants remain): ','DISABLE');
+    const result=disableDesktopPolicy();
+    console.log(JSON.stringify({...result,
+      next:'Existing OS-vault desktop grants were NOT deleted. Revoke each browser with remcp e2ee revoke --fingerprint <fingerprint>.'},null,2));
+    return;
+  }
+  throw new Error('Unknown desktop policy action');
+}
 
 
 export function persistedE2eeRequired(config) {
@@ -160,6 +219,10 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     await manageFilesPolicy(mode,flags);
     return;
   }
+  if (['desktop-allow','desktop-off','desktop-status'].includes(mode)) {
+    await manageDesktopPolicy(mode,flags);
+    return;
+  }
   if (['windows-files-trust','windows-files-revoke'].includes(mode)) {
     const {manageWindowsFileConsent}=await import('./windows-file-read/local-command.mjs');
     const result=await manageWindowsFileConsent(config,mode,flags);
@@ -199,18 +262,23 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
   }
   if (['trust','peers','revoke'].includes(mode)) {
     if(mode==='revoke'){
-      // Remove automatic files authority BEFORE removing the vault peer. A
-      // concurrent automatic enrollment must not slip through the window and
-      // recreate the revoked browser. The denial is retained even if the
-      // policy is malformed; existing grants still require this local revoke.
-      let filesBrowser;
+      // Remove automatic files/desktop authority BEFORE removing the vault
+      // peer. A concurrent automatic enrollment must not slip through the
+      // window and recreate the revoked browser. The denial is retained even
+      // if a policy is malformed; existing grants still require this revoke.
+      let filesBrowser,desktopBrowser;
       try{filesBrowser=revokeFilesBrowser(flags.fingerprint);}
       catch{
         try{denyAutoApprove(flags.fingerprint);}catch{}
         filesBrowser={removed:false,denied:true,policyInvalid:true};
       }
+      try{desktopBrowser=revokeDesktopBrowser(flags.fingerprint);}
+      catch{
+        try{denyAutoApprove(flags.fingerprint);}catch{}
+        desktopBrowser={removed:false,denied:true,policyInvalid:true};
+      }
       const result=await manageE2eePeer(config, mode, flags);
-      console.log(JSON.stringify({...result,filesBrowser}, null, 2));
+      console.log(JSON.stringify({...result,filesBrowser,desktopBrowser}, null, 2));
       restartPersistentServiceIfInstalled(config,{deferLinux:true,deferWindows:true});
       return;
     }
@@ -239,7 +307,7 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     return;
   }
   if (!['require', 'on', 'off'].includes(mode))
-    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|windows-files-trust|windows-files-revoke]');
+    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|windows-files-trust|windows-files-revoke]');
   const required = mode !== 'off';
   const restarted = setE2eeRequirement(config, required);
   if (required) {
