@@ -6,13 +6,13 @@
     "native_platform_capture.py": "4cf710557927695db874793d9d0896bc456c53ce00629864fd09aeecc0523fce",
     "portal_capture.py": "b4d755ae5f0d78d2248c8d7d0512a977a042db9c32a21c15f5bf15b588dc2f9e",
     "portal_token_store.py": "0997e2f7b971b6f95c3660be647c2256b6b1bbb6a4c743d1e69b170b17bf2b9e",
-    "video_profiles.py": "b52c1f4b58348a1a0978ca4971e9e89a18d08b543bd3261469398bba28a94efd",
+    "video_profiles.py": "faada96ad3a5a1e95f6ffe0cee8b7044d35168622e271836e3bb4ea22874640c",
     "xorg_capture.py": "4dc6c4e4f0b361bb10ea7147536109af99ae535eaf1318205b20eadd2d533579",
     "session_lease.py": "e77095eaca656cc37a17660de8f9484453ab17e56b160155dfd76503346d2f23",
     "synthetic_track.py": "7e5025c655c287b220fb70613b59ef50c9f076bea36a46a7690f3ddb719c1363",
     "windows_native_mutex.py": "c5e9fee1c65a6d1b8865a0a87869840994ef38e64083c23c5f66200946e5e7b1",
     "windows_parent_watch.py": "8a27402ca7ff167b9af400cf75f0a3fd5b43450bc3aaca291f0ea8ba3c0275a1",
-    "worker_stdio.py": "1b691901bb514867c1e312529a671fbba461b128d48098b39719f87c9c2c642d",
+    "worker_stdio.py": "aeb172531d0fb910f7a38d00c9f8b87eed3ec50e46936976e10779a1fcc7ea19",
     "install_probe.py": "bb14bf797a5d5c36c8f75552f2cb91d5cb8fd5e1426601c90ae898152090c905",
     "requirements.lock": "76cfcc52bbf4d9ecbee71fdf04261ad6ade7c70ddcff11d1b0f027410b2dc3d5"
   }

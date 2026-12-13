@@ -31,7 +31,7 @@ break the other.
 > does not claim community-marketplace availability until Anthropic marks the listing approved.
 
 See [`PLUGINS.md`](PLUGINS.md) for the side-by-side OpenAI / Anthropic overview.
-See [`TOOLS.md`](TOOLS.md) for the current 178-tool standalone hosted contract. The local runtime contains 93 native operations; the hosted public profile represents 87 and expands multi-action families. Availability depends on the selected device.
+See [`TOOLS.md`](TOOLS.md) for the current 178-tool standalone hosted contract. The local runtime contains 95 native operations; the hosted public profile represents 87 and expands multi-action families. Availability depends on the selected device.
 
 ## OpenAI migration path for this Claude-compatible package
 

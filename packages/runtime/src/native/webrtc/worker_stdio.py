@@ -20,7 +20,7 @@ import stat
 import sys
 import time
 from native_platform_capture import NativeDesktopCapture, native_source_allowed
-from video_profiles import VIDEO_PROFILES, bounded_capture_size, configure_video_bitrate, video_profile
+from video_profiles import VIDEO_PROFILES, bounded_capture_size, configure_video_bitrate, negotiate_screen_codecs, video_profile
 from windows_parent_watch import guard_agent_process
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from session_lease import ViewerLease, NEGOTIATION_SECONDS, NativeStopFence
@@ -336,7 +336,7 @@ class ScreenWorker:
                     await self.stop(sid)
 
             cursor_embedded = False
-            embed_pointer = not (input_control and "a=x-remcp-client-cursor:1" in sdp.splitlines())
+            embed_pointer = not (input_control and "a=x-remcp-client-cursor:1" in sdp.splitlines()); self.video_profile = negotiate_screen_codecs(self.video_profile, sdp)
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
             if self.lease is not lease or not self.current(sid):
                 raise ValueError("session_cancelled")
@@ -397,7 +397,7 @@ class ScreenWorker:
                 self.native_watch_task = asyncio.create_task(
                     self.monitor_native_permission(sid))
             answer = pc.localDescription.sdp.rstrip()
-            answer += f"\r\na=x-remcp-cursor-embedded:{int(cursor_embedded)}\r\n"
+            answer += f"\r\na=x-remcp-cursor-embedded:{int(cursor_embedded)}\r\na=x-remcp-video-profile:{self.video_profile}\r\n"
             return {"ok": True, "type": "answer", "sessionId": sid,
                     "sdp": answer, "cursorEmbedded": cursor_embedded}
         except BaseException:

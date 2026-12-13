@@ -4,7 +4,7 @@
 
 ReMCP publishes **178 individually defined MCP tools**: 167 device-facing
 definitions and 11 account/fleet definitions. Device-facing tools represent
-87 of 93 native runtime operations. Every tool has its own name,
+87 of 95 native runtime operations. Every tool has its own name,
 closed input schema, output schema and operation-specific annotations. No grouped dispatcher
 or optional widget-only tool is advertised on this production profile.
 
@@ -216,7 +216,7 @@ Read system/runtime diagnostics and manage supported OS operations.
 | `network_routes` | read-only | `device*` (string) | Use this when the user asks to inspect the local OS routing table on a paired computer, including default gateway, destination networks, next hops and route metrics where supported. Use it to diagnose routing and reachability issues. The output varies by OS; it does not add routes, send traffic or change network settings. |
 | `network_listeners` | read-only | `device*` (string) | Use this when the user asks to inspect listening ports on a paired computer to diagnose local services, unexpected exposure or port conflicts. Reads the OS TCP listener inventory on Windows and macOS, and TCP/UDP listeners on Linux; process details depend on OS permissions. It does not connect to ports, scan remote hosts or change firewall rules. |
 | `network_test` | read-only, open-world | `host*` (string), `port*` (number), `timeout_ms` (number), `device*` (string) | Use this to check TCP connectivity from a paired computer to a specified host and port with a bounded timeout. It makes an outbound network connection but does not scan ranges or modify network settings. |
-| `installed_apps` | read-only | `filter` (string), `limit` (number), `refresh` (boolean), `device*` (string) | Use this when the user needs to answer what software/packages are installed and their versions. Prefer a filter when looking for one product instead of returning the full inventory. |
+| `installed_apps` | read-only | `filter` (string), `limit` (number), `offset` (number), `refresh` (boolean), `device*` (string) | Use this when the user needs to answer what software/packages are installed and their versions. Prefer a filter when looking for one product instead of returning the full inventory. |
 | `environment` | read-only | `include_env` (boolean), `device*` (string) | Use this when the task calls for PATH, shell, Node/runtime environment paths, architecture and optionally sanitized environment variables. Use get_system_info for host health such as CPU/memory/disk/uptime, and get_runtime_info for ReMCP policy, roots and limits. Secret-looking values remain masked. |
 | `audio_status` | read-only | `device*` (string) | Use this to inspect supported system output volume and mute state on a paired computer. It reads local audio settings without playing audio or changing the volume. |
 | `audio_set_volume` | local state | `volume*` (number), `device*` (string) | Use this to set the paired computer system output volume to a requested supported level. This affects audible output immediately; it does not record or transmit audio. |

@@ -31,6 +31,7 @@ test('encrypted clients can discover motion without granting input or accepting 
   const tools=await advertisedExtendedTools({webrtc_pilot:true,desktop_session:true});
   const schema=tools.find(t=>t.name==='desktop_webrtc_offer')?.inputSchema;
   assert.ok(schema?.properties.video_profile.enum.includes('motion'));
+  assert.ok(schema?.properties.video_profile.enum.includes('ultra'));
   const bridge=createDesktopWebRtcBridge({workerAvailable:()=>false});
   const offer={session_id:crypto.randomUUID(),mode:'view',sdp:'x'.repeat(150)};
   await assert.rejects(bridge.offer({...offer,video_profile:'motion120'}),/Invalid bounded video profile/);

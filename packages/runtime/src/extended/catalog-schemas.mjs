@@ -211,8 +211,10 @@ export const OUTPUT_FIELDS = Object.freeze({
     }, 'Normalized installed app/package record.')),
     backend:outputString('Native inventory backend used on this platform.'),
     count:outputNumber('Total matching records before the requested limit.'),
+    offset:outputNumber('Zero-based record offset used for this page.'),
     returned:outputNumber('Number of records returned in data.'),
-    truncated:outputBoolean('True when count is larger than returned because of the requested limit.'),
+    truncated:outputBoolean('True when count is larger than offset plus returned.'),
+    coverage:outputString('complete_inventory, truncated_inventory or partial_inventory.'),
   },
   environment: {
     platform:outputString(),

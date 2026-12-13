@@ -18,9 +18,9 @@ if(maintenanceScanAvailable(scanConfig))definitions.push({
  outputSchema:{type:'object',additionalProperties:true},
  handler:async(args,extra)=>structured(await scanMaintenanceRoot(args,{...scanConfig,signal:extra?.signal})),
 });
-if(aptUpdatesAvailable())definitions.push({
+definitions.push({
  name:'inspect_update_availability',title:'Inspect cached package updates',
- description:'Read available Debian-family Linux package versions from the local APT cache. Does not contact repositories, refresh cache, download or install packages.',
+ description:'Read available Debian-family Linux package versions and local APT archive candidates. Does not contact repositories, refresh lists, download or install packages; cached/not-cached status is reported separately from freshness.',
  inputSchema:{type:'object',properties:{},additionalProperties:false},
  annotations:readOnly,
  outputSchema:{type:'object',additionalProperties:true},
@@ -29,9 +29,9 @@ if(aptUpdatesAvailable())definitions.push({
   return structured(await readAptUpdates({signal:extra?.signal}));
  },
 });
-if(softwareUpdateAvailable())definitions.push({
+definitions.push({
  name:'inspect_software_updates',title:'Inspect software updates and vendor advisories',
- description:'Opt-in read-only availability checks using the configured platform provider. May query vendor metadata. Does not install updates, change settings, or reboot. Coverage varies by platform and missing providers return an error.',
+ description:'Read-only availability checks using the configured platform provider. On Linux, local APT, fwupd and Ubuntu security metadata are used without refreshing or installing; other platforms remain opt-in. May query vendor metadata. Coverage varies and missing providers return an unavailable report, not a clean result.',
  inputSchema:{type:'object',properties:{category:{type:'string',enum:['apps','os','drivers','security']}},required:['category'],additionalProperties:false},
  annotations:{...readOnly,openWorldHint:true},
  outputSchema:{type:'object',additionalProperties:true},
@@ -51,4 +51,9 @@ if(maintenanceLogsAvailable())definitions.push({
   return structured(await readMaintenanceLogs({signal:extra?.signal}));
  },
 });
+export function maintenanceToolSupported(name,{platform=process.platform,env=process.env}={}){
+ if(name==='inspect_update_availability')return aptUpdatesAvailable({platform,env});
+ if(name==='inspect_software_updates')return softwareUpdateAvailable({platform,env});
+ return true;
+}
 export const maintenanceToolDefinitions=Object.freeze(definitions);

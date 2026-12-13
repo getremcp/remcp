@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.301 — 2026-12-13
+
+- Carry the reviewed WebRTC video-profile capability negotiation and fidelity/cadence updates used by the 0.2.301 remote screen release.
+- Add complete read-only Linux software checks: installed-app paging, local APT update classification, cache counts, fwupd firmware status and Debian/Ubuntu security metadata. No refresh, download, install or deletion. Adds `inspect_update_availability` and `inspect_software_updates` (95 runtime tools; 178-tool public review profile unchanged).
+
 ## 0.2.300 — 2026-12-12
 
 - No runtime source change; release metadata for the device-local desktop-control policy and E2EE media audit.

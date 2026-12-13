@@ -9,7 +9,6 @@ import { isNewer } from './agent-update.mjs';
 import { normalizeRuntime } from './runtime.mjs';
 import { PACKAGE_NAME, VERSION } from './version.mjs';
 import { probeFilesystemAccess } from './fs-access.mjs';
-
 import { autoUpdateEnabled, ensureMachineId, handleFutureConfigCommand, loadConfig, readJsonFile, saveConfig, setTelemetry, telemetryState, writeJsonFile } from './cli/config.mjs';
 import { assertRuntimeTrust, assertSecureServerUrl, pairWithDeviceCode } from './cli/connect.mjs';
 import { diagnoseLocalRuntime, installedVersion, runtimeAllowedRoots } from './cli/doctor.mjs';
@@ -23,14 +22,13 @@ import { repairManagedWindowsPowerShellShimOnStart } from './cli/windows-cli-shi
 import { verifyLinuxService } from './cli/linux-service-verification.mjs';
 import { updateCommand } from './cli/update.mjs';
 import {manageDesktopMedia} from './cli/desktop-media.mjs';
-import { describeLocalE2ee, effectiveE2eeRequirement, manageE2eePolicy } from './cli/e2ee-policy.mjs';
+import { describeLocalE2ee, effectiveE2eeRequirement, manageE2eePolicy } from './cli/e2ee-policy.mjs'; import { automaticDeviceTrust, enrollDeviceTrustAfterPairing, loadOrRecoverPairedConfig, manageDeviceTrustCommand, registerDeviceTrust, silentDeviceReconnect } from './cli/device-trust.mjs';
 function fetchConfiguredServer(url, options) {
   // The URL comes from the locally paired ReMCP config and is used only as the destination;
   // status checks do not upload local file contents.
   // codeql[js/file-access-to-http]
   return fetch(url, options);
 }
-
 function parse(argv) {
   const [command = 'help', ...rest] = argv;
   const flags = {};
@@ -42,11 +40,9 @@ function parse(argv) {
   }
   return { command, flags, positional };
 }
-
 function printHelp() {
-  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp dashboard-qr [--svg]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|windows-files-trust|windows-files-revoke|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
+  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp dashboard-qr [--svg]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp device-trust [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|windows-files-trust|windows-files-revoke|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
 }
-
 // The running agent snapshots update policy at startup. A saved toggle alone does not
 // change its per-device polling schedule, so reload a managed service after a policy change.
 // Defer Linux handoff to avoid terminating a remote command before it returns.
@@ -59,22 +55,18 @@ export function applyAutoUpdatePreference(cfg, enabled, {
   persist(updated);
   return changed ? restart(updated, { deferLinux:true }) : null;
 }
-
 export async function main(argv = process.argv.slice(2)) {
   const { command, flags, positional } = parse(argv);
-
   // Help must be side-effect free even for mutating subcommands. Older agents
   // incorrectly treated `remcp update --help` as an update and ran npm.
   if (command === '--help' || command === '-h' || flags.help === true || flags.h === true) {
     printHelp();
     return;
   }
-
   if (command === '--version' || command === '-v' || command === 'version') {
     console.log(VERSION);
     return;
   }
-
   if (command === 'doctor' && flags['integrity-only'] === true) {
     const root = fileURLToPath(new URL('..', import.meta.url));
     const metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -133,20 +125,26 @@ export async function main(argv = process.argv.slice(2)) {
     const server = assertSecureServerUrl(flags.server || officialOrigin, { allowInsecure: flags['allow-insecure-transport'] === true });
     const code = String(flags.code || '').replace(/\s+/g, '').toUpperCase();
     assertRuntimeTrust(server, flags);
-
     let paired;
     let deviceInitiated = false;
-    if (code) {
+    let silentResume = false;
+    // A paired machine that lost only its local config can recover the same
+    // device with the OS-vault key the owner already approved. A key that was
+    // never enrolled, changed identity or was revoked never reaches this path.
+    if (!code && !alreadyPaired && flags['re-pair'] !== true && automaticDeviceTrust) {
+      paired = await silentDeviceReconnect(server);
+      if (paired) { deviceInitiated = true; silentResume = true; }
+    }
+    if (!paired && code) {
       const response = await fetch(`${server}/api/pair/claim`, {
         method: 'POST',
         redirect: 'error',
          headers: { 'content-type': 'application/json' },
          body: JSON.stringify({ code, machineId: ensureMachineId(), name: String(flags.name || os.hostname()), hostname: os.hostname(), platform: process.platform, arch: process.arch, rePair: flags['re-pair'] === true }),
-
       });
       if (!response.ok) throw new Error(`Pairing failed (${response.status}): ${await response.text()}`);
       paired = await response.json();
-    } else {
+    } else if (!paired) {
       deviceInitiated = true;
       paired = await pairWithDeviceCode(server, flags);
     }
@@ -167,9 +165,10 @@ export async function main(argv = process.argv.slice(2)) {
       // auto-updater must not widen that decision on its own later.
       trustRuntime: Boolean(flags['trust-runtime']) || new URL(server).origin === officialOrigin,
       allowInsecureTransport: flags['allow-insecure-transport'] === true,
-
     };
     saveConfig(config);
+    // Device-initiated pairing enrolls now; workspace-code pairing enrolls at the next agent start.
+    if (automaticDeviceTrust && deviceInitiated) await enrollDeviceTrustAfterPairing(config, { replace: !silentResume });
     const accountEmail = String(paired.account?.email || '');
     console.log(`Paired ${os.hostname()} with ${server}${accountEmail ? ` as ${accountEmail}` : ''}`);
     // Credential rotation must reload the managed agent; a normal install of an already
@@ -202,12 +201,11 @@ export async function main(argv = process.argv.slice(2)) {
     installPersistentAgent(config);
     return;
   }
-
   if (command === 'start') {
     const supervised = flags.service === true
       || Boolean(process.env.INVOCATION_ID)
       || String(process.env.XPC_SERVICE_NAME || '').includes('com.remcp.agent');
-    const cfg = rememberCurrentInstallation(loadConfig(), { service:supervised });
+    const cfg = rememberCurrentInstallation(await loadOrRecoverPairedConfig(), { service:supervised });
     if (process.platform === 'win32') {
       try { repairManagedWindowsPowerShellShimOnStart(); }
       catch (error) {
@@ -228,6 +226,9 @@ export async function main(argv = process.argv.slice(2)) {
     // a separate, fixed-purpose process without delaying the relay connection.
     scheduleMacTemperatureRepair({ runtimePackageName: cfg.runtime?.packageName });
     const telemetry = telemetryState();
+    // Zero-touch migration: an already paired device enrolls its OS-vault
+    // identity with its current credential. Never block the relay on this.
+    if (automaticDeviceTrust) void registerDeviceTrust(cfg, { machineId: cfg.machineId || null }).catch(() => {});
     const agent = await runAgent({
       ...cfg,
       // Recheck owner policy on every live relay heartbeat. A failed
@@ -261,7 +262,6 @@ export async function main(argv = process.argv.slice(2)) {
     }
     return;
   }
-
   if (command === '__repair-macos-temperature') {
     // Only the pinned first-party sensor is eligible; no external script input.
     if (servicePlatform() !== 'darwin') return;
@@ -271,7 +271,6 @@ export async function main(argv = process.argv.slice(2)) {
     }
     return;
   }
-
   if (command === 'auto-update') {
     const action = String(positional[0] || 'status').toLowerCase();
     const cfg = loadConfig(false) || {};
@@ -290,6 +289,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     throw new Error('Usage: remcp auto-update [status|on|off]');
   }
+  if (command === 'device-trust') { await manageDeviceTrustCommand(positional[0]); return; }
 
   if (command === 'desktop') { await manageDesktopMedia(positional[0],flags); return; }
 

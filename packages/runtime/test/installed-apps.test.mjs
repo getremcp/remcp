@@ -91,16 +91,27 @@ test('installed app payload filters by name, de-duplicates, sorts, and reports t
     }],
     backend:'fixture',
     count:2,
+    offset:0,
     returned:1,
     truncated:true,
+    coverage:'truncated_inventory',
   });
 });
 
+test('Linux dpkg rows exclude config-files and support offset paging', () => {
+  assert.deepEqual(parseInstalledAppsTsv([
+    'bash\t5.2\tMaintainers\tinstalled',
+    'old\t1.0\tMaintainers\tconfig-files',
+  ].join('\n'), {statusColumn:true}).map(x=>x.name), ['bash']);
+  const rows=Array.from({length:1201},(_,i)=>({name:'pkg-'+String(i).padStart(4,'0'),version:'1.0'}));
+  const page=installedAppsPayload(rows,{backend:'dpkg-query',limit:1000,offset:1000});
+  assert.equal(page.count,1201);assert.equal(page.offset,1000);assert.equal(page.returned,201);assert.equal(page.truncated,false);assert.equal(page.coverage,'partial_inventory');
+});
 test('installed_apps output schema declares the stable structured inventory fields', () => {
   const tool = extendedToolDefinitions.find(candidate => candidate.name === 'installed_apps');
   assert.ok(tool);
   const properties = tool.outputSchema.properties;
-  for (const field of ['data','backend','count','returned','truncated']) assert.ok(properties[field], field);
+  for (const field of ['data','backend','count','offset','returned','truncated','coverage']) assert.ok(properties[field], field);
   const item = properties.data.items;
   for (const field of ['name','version','publisher','path']) assert.ok(item.properties[field], field);
 });

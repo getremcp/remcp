@@ -9,8 +9,8 @@ const coreTools = advertisedTools();
 const tools = [...coreTools, ...allExtendedTools()];
 
 test('runtime README describes the tool surface that the package actually advertises', () => {
-  assert.equal(coreTools.length, 44, 'the backwards-compatible core tool set remains 44 tools');
-  assert.equal(tools.length, 93, 'the runtime includes app automation and session-bound WebRTC status/input');
+  assert.equal(coreTools.length, 46, 'the core tool set includes two optional read-only maintenance checks');
+  assert.equal(tools.length, 95, 'the runtime includes app automation, session-bound WebRTC status/input and optional maintenance checks');
   assert.match(
     readme,
     new RegExp(`\\b${tools.length} tools\\b`, 'i'),
@@ -21,7 +21,7 @@ test('runtime README describes the tool surface that the package actually advert
   assert.match(readme, /15 definitions/i, 'README must describe the optional widget-enabled hosted surface');
   assert.match(readme, /all model-visible/i, 'README must distinguish the current model-visible hosted tools');
   assert.match(readme, /5 app-only/i, 'README must distinguish optional app-only presentation helpers');
-  assert.match(readme, /93 granular runtime operations/i, 'README must explain what the compact hosted facade routes to');
+  assert.match(readme, /95 granular runtime operations/i, 'README must explain what the compact hosted facade routes to');
   assert.match(
     readme,
     /up to (?:seven|7).*domain tools|up to 8 tools/i,

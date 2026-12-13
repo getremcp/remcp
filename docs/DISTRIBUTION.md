@@ -89,7 +89,7 @@ For ordinary users, the product flow is always:
 
 The production MCP URL and host-specific manifests are implementation details, not normal installation steps.
 
-Every host reaches the same capability-aware ReMCP contract. The production `/mcp` standalone profile exposes 178 individually named definitions (167 device-facing and 11 account/fleet), with custom widgets disabled. It represents 87 of the 93 native runtime operations; multi-action families are expanded into independently described tools. The legacy compact profile is a separate rollback/testing configuration, not the public discovery contract. The selected computer is checked against its live runtime capabilities immediately before dispatch. Local runtimes remain dynamic and notify compatible clients about tool-list changes. See the [generated tool contract](TOOLS.md) for the actual published schemas and safety hints.
+Every host reaches the same capability-aware ReMCP contract. The production `/mcp` standalone profile exposes 178 individually named definitions (167 device-facing and 11 account/fleet), with custom widgets disabled. It represents 87 of the 95 native runtime operations; multi-action families are expanded into independently described tools. The legacy compact profile is a separate rollback/testing configuration, not the public discovery contract. The selected computer is checked against its live runtime capabilities immediately before dispatch. Local runtimes remain dynamic and notify compatible clients about tool-list changes. See the [generated tool contract](TOOLS.md) for the actual published schemas and safety hints.
 
 ## Portable core
 

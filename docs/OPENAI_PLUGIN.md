@@ -35,7 +35,7 @@ rename, or regenerate the files described here.
 | Manifest | `plugin.json` |
 | MCP configuration | `mcp.json` |
 | Repository skills | 5 total; 4 published to OpenAI |
-| Hosted tool surface | 178 individually named public MCP tools (167 device-facing and 11 account/fleet); 87 of the 93 native runtime operations are represented, some expanded into separate actions. The 10-tool compact profile is legacy/rollback only. |
+| Hosted tool surface | 178 individually named public MCP tools (167 device-facing and 11 account/fleet); 87 of the 95 native runtime operations are represented, some expanded into separate actions. The 10-tool compact profile is legacy/rollback only. |
 | Optional rich UI | Three dormant self-contained MCP Apps implement file editor/diff, image viewing, and terminal output. Production currently runs native-only with custom widgets disabled; a separate reviewed compact configuration may enable explicit render helpers using bounded preview references without rerunning source actions. The standalone public profile cannot enable custom widgets |
 | Authentication | OAuth authorization code + PKCE, OIDC/UserInfo metadata |
 | Public overview | [`docs/PLUGINS.md`](PLUGINS.md) |

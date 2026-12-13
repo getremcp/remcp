@@ -31,7 +31,7 @@ node ./src/compact.mjs --print-tools  # compact local façade for scanners/local
 
 ## Tools
 
-93 tools are implemented in this development branch: the original 44 filesystem/search/terminal/process tools
+95 tools are implemented in this development branch: 46 core filesystem/search/terminal/process and optional maintenance tools
 plus 49 computer-use, browser, diagnostics, document and unified application tools, including five session-bound WebRTC tools. This source corresponds to @remcp/runtime@0.2.260;
 the live local MCP `tools/list` omits optional platform-specific tools that the current computer cannot
 support and emits `notifications/tools/list_changed` when that capability set changes. The stdio server is dual-era: existing 2025-era clients continue to work unchanged, while clients that negotiate MCP `2026-07-28` use `server/discover`, cache hints, unrestricted structured output validation, and `subscriptions/listen` for list-change delivery.
@@ -53,7 +53,7 @@ support and emits `notifications/tools/list_changed` when that capability set ch
 | Diagnostics | `service`, `event_log`, `network`, `installed_apps`, `environment`, `audio`, `power_action`, `record_screen` — `audio` returns stable structured `volume`, `muted`, `action`, and `backend` fields across supported OS backends |
 | Documents | `read_document`, `edit_spreadsheet`, `edit_document`, `pdf_action` |
 
-The hosted ReMCP endpoint does not append those 93 granular runtime operations from this development branch to its discovery list.
+The hosted ReMCP endpoint does not append those 95 granular runtime operations from this development branch to its discovery list.
 Current production runs with `REMCP_CUSTOM_WIDGETS_ENABLED=false` and exposes **10 hosted tool definitions**,
 all model-visible: 8 device-facing façade tools plus 2 account/fleet tools. Those compact definitions route
 to its pinned **published runtime operations** after the selected computer's live capabilities are checked; the extra development operations require a later package-first release.
@@ -78,7 +78,7 @@ system tools such as qpdf/poppler when present. PDF text reading uses the built-
 `sharp`, or `exceljs`.
 
 `--print-tools` prints the exact JSON contract (schemas and annotations) the runtime advertises, and
-`src/catalog.mjs` plus `src/extended/catalog.mjs` are the source of truth for the 93-tool development surface; the published release catalog stays pinned until package-first validation.
+`src/catalog.mjs` plus `src/extended/catalog.mjs` are the source of truth for the 95-tool development surface; the published release catalog stays pinned until package-first validation.
 A running device can advertise a smaller capability-aware subset; the runtime declares
 `tools.listChanged`, emits `notifications/tools/list_changed` when dynamic capabilities change, and the
 agent forwards the refreshed tool names to the hosted relay. Browser/CDP tools are the primary dynamic

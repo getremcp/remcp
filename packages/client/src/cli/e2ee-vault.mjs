@@ -141,7 +141,7 @@ function windowsAuthorizationReader({directory,file,account}){
   };
 }
 export function createE2eeVault({directory=configDir,profile='device'}={}) {
-  if(!['device','client'].includes(profile))throw new Error('Invalid E2EE vault profile');
+  if(!['device','client','device-trust'].includes(profile))throw new Error('Invalid E2EE vault profile');
   const account=createHash('sha256').update(path.resolve(directory)+':'+profile).digest('hex');
   const file=path.join(directory,'e2ee-'+profile+'.dpapi');
   if(process.platform==='darwin')return createMacE2eeStore({run,service:SERVICE,account,directory,profile,unavailable});
@@ -177,7 +177,9 @@ export function createE2eeVault({directory=configDir,profile='device'}={}) {
     if(!text||Buffer.byteLength(text)>48*1024)throw new Error('E2EE vault record too large');
     let result;
     if(process.platform==='linux'){
-      result=await run(await secretTool(),['store','--label=ReMCP E2EE '+profile,'service',SERVICE,'account',account],
+      result=await run(await secretTool(),['store','--label=ReMCP '+
+        (profile==='device-trust'?'device trust':'E2EE '+profile),
+        'service',SERVICE,'account',account],
         text+'\n',{env:await linuxSecretServiceEnvironment()});
     }else if(process.platform==='win32'){
       const ciphertext=await dpapi({operation:'seal',account,value:text});

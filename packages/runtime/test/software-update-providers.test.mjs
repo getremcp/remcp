@@ -30,7 +30,7 @@ test('Apple list distinguishes a valid empty result from an unknown diagnostic r
 });
 test('firmware drops device IDs and serial numbers and bounds release rows',()=>{
  const r=parseFirmwareUpdates(JSON.stringify({Devices:[{Name:'QA firmware',Version:'1',DeviceId:'private',Serial:'private',Releases:[{Version:'2'}]}]}));
- assert.deepEqual(r.items,[{name:'QA firmware',installed:'1',available:'2',kind:'firmware'}]);
+ assert.deepEqual(r.items,[{name:'QA firmware',installed:'1',available:'2',kind:'firmware',advisoryIds:[]}]);
  assert.equal(parseFirmwareUpdates('{"Devices":[]}').count,0);
 });
 test('Debian advisories require exact distro identity and CVE/package pairs',()=>{
@@ -40,17 +40,21 @@ test('Debian advisories require exact distro identity and CVE/package pairs',()=
  assert.equal(r.count,1);assert.equal(r.otherAdvisories,1);assert.equal(r.items[0].cvss,null);
  assert.throws(()=>parseDebianSecurity('unrecognized status'));
 });
-test('local opt-in, explicit fixed arguments, and cancellation are enforced',async()=>{
+test('Linux read-only checks are enabled by default, explicit fixed arguments and cancellation are enforced',async()=>{
  assert.equal(softwareUpdateAvailable({enabled:false,platform:'linux'}),false);
+ assert.equal(softwareUpdateAvailable({platform:'linux',env:{}}),true);
+ assert.equal(softwareUpdateAvailable({platform:'linux',env:{REMCP_RUNTIME_MAINTENANCE_UPDATES:'0'}}),false);
+ assert.equal(softwareUpdateAvailable({platform:'darwin',env:{}}),false);
  const calls=[],run=async(file,args,options)=>{calls.push({file,args,options});return {stdout:'{"Devices":[]}',stderr:'',code:0}};
  await assert.rejects(inspectSoftwareUpdates('drivers',{enabled:false,platform:'linux',exists:()=>true,run}));
  assert.equal(calls.length,0);
  const report=await inspectSoftwareUpdates('drivers',{enabled:true,platform:'linux',exists:()=>true,run});
- assert.equal(report.source,'fwupd');assert.deepEqual(calls[0].args,['get-updates','--json']);
- await assert.rejects(inspectSoftwareUpdates('security',{enabled:true,platform:'linux',exists:()=>true,read:()=> 'ID=ubuntu\nVERSION_CODENAME=resolute',run}));
+ assert.equal(report.source,'fwupd');assert.equal(report.devicesAssessed,0);assert.deepEqual(calls[0].args,['get-devices','--json']);
+ const security=await inspectSoftwareUpdates('security',{enabled:true,platform:'linux',exists:()=>true,read:()=> 'ID=ubuntu\nVERSION_CODENAME=resolute',run});
+ assert.equal(security.available,false);assert.equal(security.unavailableReason,'ubuntu_security_metadata_unavailable');
  const controller=new AbortController();controller.abort();
  await assert.rejects(inspectSoftwareUpdates('drivers',{enabled:true,platform:'linux',exists:()=>true,run,signal:controller.signal}));
- assert.equal(calls.length,1);
+ assert.equal(calls.length,3);
 });
 
 test('WinGet CLI accepts the reconciled native table and refuses unsupported or incomplete results',async()=>{

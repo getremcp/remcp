@@ -1,10 +1,11 @@
-import {existsSync,readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {win32} from 'node:path';
 import {windowsPowerShellArguments} from '../extended/common.mjs';
-import {enrichCveReport} from './software-cvss.mjs';
+import {inspectLinuxSoftwareUpdates,parseFirmwareUpdates,parseDebianSecurity,annotateDebianSecurity,debianSuite} from './linux-software-updates.mjs';
 const exec=promisify(execFile);
+export {parseFirmwareUpdates,parseDebianSecurity,annotateDebianSecurity,debianSuite};
 async function runFile(file,args,options){
  const {signal,timeout,maxBuffer,env,allowFailure}=options;
  try{return {...await exec(file,args,{signal,timeout,maxBuffer,env,encoding:'utf8',shell:false,windowsHide:true}),code:0};}
@@ -43,7 +44,7 @@ export function parseBrewUpdates(stdout){
    rows.push(record(entry.name,installed,required(entry.current_version,160),{kind}));
   }
  }
- return result('apps','homebrew-outdated',rows);
+ return {...result('apps','homebrew-outdated',rows),limitations:['homebrew_formula_cask_only']};
 }
 export function parseWindowsUpdates(stdout,category){
  if(!['os','drivers'].includes(category))throw Error('invalid_software_update_category');
@@ -113,52 +114,6 @@ export function parseAppleUpdates(stdout){
  if(label||(!rows.length&&!empty)||(rows.length&&empty))throw Error('invalid_software_update_response');
  return result('os','apple-software-update',rows,{freshness:'queried',coverage:'apple_software_update_catalog'});
 }
-export function parseFirmwareUpdates(stdout){
- const raw=parseJson(stdout),rows=[];
- for(const device of array(raw.Devices)){
-  for(const release of array(device.Releases)){
-   rows.push(record(device.Name,device.Version,required(release.Version,160),{kind:'firmware'}));
-  }
- }
- return result('drivers','fwupd',rows,{coverage:'lvfs_configured_devices'});
-}
-export function parseDebianSecurity(stdout){
- if(typeof stdout!=='string'||Buffer.byteLength(stdout)>1024*1024)throw Error('invalid_software_update_response');
- const rows=[],seen=new Set();let other=0;
- for(const line of stdout.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){
-  const match=/^(CVE-\d{4}-\d{4,12}|TEMP-[A-Za-z0-9-]+)\s+([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?)$/.exec(line);
-  if(!match)throw Error('invalid_software_update_response');
-  const [,id,name]=match;
-  if(!id.startsWith('CVE-')){other++;continue;}
-  if(seen.has(id+' '+name))continue;
-  seen.add(id+' '+name);rows.push(record(name,null,null,{kind:'cve',advisoryIds:[id],severity:null,cvss:null}));
- }
- return {...result('security','debian-debsecan',rows,{freshness:'queried',coverage:'debian_tracker_installed_packages'}),otherAdvisories:other};
-}
-export function annotateDebianSecurity(report,{installedOutput=null,fixedOutput=null}={}){
- const versions=new Map(),fixed=new Set();
- if(typeof installedOutput==='string'&&Buffer.byteLength(installedOutput)<=1024*1024){
-  for(const line of installedOutput.split(/\r?\n/)){
-   const [name,version,status]=line.split('\t');
-   if(status!=='installed'||!name||!bounded(version,160))continue;
-   for(const key of new Set([name,name.split(':')[0]])){
-    if(!versions.has(key))versions.set(key,version);
-    else if(versions.get(key)!==version)versions.set(key,null);
-   }
-  }
- }
- if(typeof fixedOutput==='string'){
-  const parsed=parseDebianSecurity(fixedOutput);
-  for(const row of parsed.items)fixed.add(row.advisoryIds[0]+' '+row.name);
- }
- return {...report,items:report.items.map(row=>({...row,installed:versions.get(row.name)??null,
-   fixStatus:fixed.has(row.advisoryIds[0]+' '+row.name)?'reported_by_debian':'not_verified'}))};
-}
-export function debianSuite(osRelease){
- if(typeof osRelease!=='string')return null;
- const id=/^ID="?debian"?$/m.test(osRelease),suite=/^VERSION_CODENAME="?([a-z]+)"?$/m.exec(osRelease)?.[1];
- return id&&['bullseye','bookworm','trixie','forky','sid'].includes(suite)?suite:null;
-}
 export function windowsUpdateScript(category){
  if(!['os','drivers'].includes(category))throw Error('invalid_software_update_category');
  const type=category==='drivers'?'Driver':'Software';
@@ -178,11 +133,13 @@ const wingetScript=[
  "ConvertTo-Json -InputObject $items -Depth 4 -Compress",
 ].join(';');
 const brewPaths=['/opt/homebrew/bin/brew','/usr/local/bin/brew','/home/linuxbrew/.linuxbrew/bin/brew'];
-export function softwareUpdateAvailable({enabled=process.env.REMCP_RUNTIME_MAINTENANCE_UPDATES==='1',platform=process.platform}={}){
- return enabled===true&&['linux','darwin','win32'].includes(platform);
+export function softwareUpdateAvailable({enabled,platform=process.platform,env=process.env}={}){
+ const allowed=enabled===undefined?(platform==='linux'?env.REMCP_RUNTIME_MAINTENANCE_UPDATES!=='0':env.REMCP_RUNTIME_MAINTENANCE_UPDATES==='1'):enabled===true;
+ return allowed&&['linux','darwin','win32'].includes(platform);
 }
-export async function inspectSoftwareUpdates(category,{enabled=process.env.REMCP_RUNTIME_MAINTENANCE_UPDATES==='1',platform=process.platform,signal,exists=existsSync,read=readFileSync,run=runFile,powershell=runPowerShell,env=process.env}={}){
- if(!softwareUpdateAvailable({enabled,platform})||!categories.has(category))throw Error('software_update_inventory_unavailable');
+export async function inspectSoftwareUpdates(category,{enabled,platform=process.platform,signal,exists=existsSync,read,run=runFile,powershell=runPowerShell,env=process.env,linux=inspectLinuxSoftwareUpdates}={}){
+ const allowed=enabled===undefined?(platform==='linux'?env.REMCP_RUNTIME_MAINTENANCE_UPDATES!=='0':env.REMCP_RUNTIME_MAINTENANCE_UPDATES==='1'):enabled===true;
+ if(!softwareUpdateAvailable({enabled:allowed,platform})||!categories.has(category))throw Error('software_update_inventory_unavailable');
  signal?.throwIfAborted();
  const options={signal,timeout:60000,maxBuffer:1024*1024,label:'software update availability'};
  let report;
@@ -203,40 +160,16 @@ export async function inspectSoftwareUpdates(category,{enabled=process.env.REMCP
   }
  }
  else if(platform==='win32'&&['os','drivers'].includes(category))report=parseWindowsUpdates((await powershell(windowsUpdateScript(category),options)).stdout,category);
- else if(category==='apps'&&['darwin','linux'].includes(platform)){
+ else if(platform==='darwin'&&category==='apps'){
   const brew=brewPaths.find(exists);if(!brew)throw Error('software_update_inventory_unavailable');
-  const env={...process.env,HOMEBREW_NO_AUTO_UPDATE:'1',HOMEBREW_NO_ANALYTICS:'1',LC_ALL:'C'};
-  report=parseBrewUpdates((await run(brew,['outdated','--json=v2'],{...options,env})).stdout);
+  const brewEnv={...process.env,HOMEBREW_NO_AUTO_UPDATE:'1',HOMEBREW_NO_ANALYTICS:'1',LC_ALL:'C'};
+  report=parseBrewUpdates((await run(brew,['outdated','--json=v2'],{...options,env:brewEnv})).stdout);
  }else if(platform==='darwin'&&category==='os'){
   if(!exists('/usr/sbin/softwareupdate'))throw Error('software_update_inventory_unavailable');
   const r=await run('/usr/sbin/softwareupdate',['--list'],{...options,env:{...process.env,LC_ALL:'C',LANG:'C'}});
   report=parseAppleUpdates(r.stdout+'\n'+r.stderr);
- }else if(platform==='linux'&&category==='drivers'){
-  if(!exists('/usr/bin/fwupdmgr'))throw Error('software_update_inventory_unavailable');
-  const r=await run('/usr/bin/fwupdmgr',['get-updates','--json'],{...options,allowFailure:true});
-  if(r.code===2&&!r.stdout.trim())report=result('drivers','fwupd',[],{coverage:'lvfs_configured_devices'});
-  else if(r.code===0||r.code===2)report=parseFirmwareUpdates(r.stdout);
-  else throw Error('software_update_inventory_unavailable');
- }else if(platform==='linux'&&category==='security'){
-  if(!exists('/usr/bin/debsecan'))throw Error('software_update_inventory_unavailable');
-  const suite=debianSuite(read('/etc/os-release','utf8'));if(!suite)throw Error('software_update_inventory_unavailable');
-  const base=await run('/usr/bin/debsecan',['--suite',suite,'--format','simple'],{...options,timeout:30000});
-  const findings=parseDebianSecurity(base.stdout);
-  let fixedOutput=null,installedOutput=null;
-  if(findings.count){
-   const [fix,versions]=await Promise.allSettled([
-    run('/usr/bin/debsecan',['--suite',suite,'--format','simple','--only-fixed'],{...options,timeout:15000}),
-    run('/usr/bin/dpkg-query',['-W','-f=${binary:Package}\t${Version}\t${db:Status-Status}\n'],{...options,timeout:5000}),
-   ]);
-   signal?.throwIfAborted();
-   if(fix.status==='fulfilled')fixedOutput=fix.value.stdout;
-   if(versions.status==='fulfilled')installedOutput=versions.value.stdout;
-  }
-  let annotated;
-  try{annotated=annotateDebianSecurity(findings,{fixedOutput,installedOutput});}
-  catch{annotated=annotateDebianSecurity(findings,{installedOutput});}
-  report=await enrichCveReport(annotated,{signal});
- }else throw Error('software_update_inventory_unavailable');
+ }else if(platform==='linux')report=await linux(category,{platform,signal,exists,read,run});
+ else throw Error('software_update_inventory_unavailable');
  signal?.throwIfAborted();
  return report;
 }

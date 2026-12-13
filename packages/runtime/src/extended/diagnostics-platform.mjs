@@ -264,16 +264,18 @@ export function normalizeInstalledApp(row = {}) {
   };
 }
 
-export function parseInstalledAppsTsv(output) {
+export function parseInstalledAppsTsv(output, { statusColumn = false } = {}) {
   return String(output || '').split(/\r?\n/).filter(Boolean).map(line => {
     const [name = '', version = '', publisher = '', pathValue = ''] = line.split('\t');
-    return normalizeInstalledApp({ name, version, publisher, path:pathValue });
+    if (statusColumn && pathValue !== 'installed') return null;
+    return normalizeInstalledApp({ name, version, publisher, path:statusColumn ? null : pathValue });
   }).filter(Boolean);
 }
 
-export function installedAppsPayload(rows, { backend, filter = null, limit = 1000 } = {}) {
+export function installedAppsPayload(rows, { backend, filter = null, limit = 1000, offset = 0 } = {}) {
   const wanted = optionalString(filter)?.toLowerCase() || null;
   const boundedLimit = clamp(limit, 1000, 1, 10_000);
+  const boundedOffset = clamp(offset, 0, 0, 1_000_000);
   const seen = new Set();
   const normalized = [];
   for (const raw of Array.isArray(rows) ? rows : (rows ? [rows] : [])) {
@@ -287,13 +289,16 @@ export function installedAppsPayload(rows, { backend, filter = null, limit = 100
   }
   normalized.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity:'base' })
     || String(left.version || '').localeCompare(String(right.version || ''), undefined, { sensitivity:'base' }));
-  const data = normalized.slice(0, boundedLimit);
+  const data = normalized.slice(boundedOffset, boundedOffset + boundedLimit);
   return {
     data,
     backend:String(backend || 'unknown'),
     count:normalized.length,
+    offset:boundedOffset,
     returned:data.length,
-    truncated:normalized.length > data.length,
+    truncated:boundedOffset + data.length < normalized.length,
+    coverage:boundedOffset === 0 && data.length === normalized.length ? 'complete_inventory'
+      : boundedOffset === 0 ? 'truncated_inventory' : 'partial_inventory',
   };
 }
 
@@ -321,8 +326,8 @@ async function readNativeInstalledApps() {
     return { rows:parsed.SPApplicationsDataType || [], backend:'system_profiler' };
   }
   if (commandExists('dpkg-query')) {
-    const { stdout } = await runFile('dpkg-query', ['-W','-f=${binary:Package}\t${Version}\t${Maintainer}\n'], { label:'installed apps', maxBuffer:32*1024*1024 });
-    return { rows:parseInstalledAppsTsv(stdout), backend:'dpkg-query' };
+    const { stdout } = await runFile('dpkg-query', ['-W','-f=${binary:Package}\t${Version}\t${Maintainer}\t${db:Status-Status}\n'], { label:'installed apps', maxBuffer:32*1024*1024 });
+    return { rows:parseInstalledAppsTsv(stdout, { statusColumn:true }), backend:'dpkg-query' };
   }
   if (commandExists('rpm')) {
     const { stdout } = await runFile('rpm', ['-qa','--qf','%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n'], { label:'installed apps', maxBuffer:32*1024*1024 });
@@ -333,6 +338,7 @@ async function readNativeInstalledApps() {
 
 export async function installedApps(args = {}) {
   const limit = clamp(args.limit, 1000, 1, 10_000);
+  const offset = clamp(args.offset, 0, 0, 1_000_000);
   const filter = optionalString(args.filter);
   const { rows, backend } = await getCachedAppInventory(async () => {
     const inventory = await readNativeInstalledApps();
@@ -340,5 +346,5 @@ export async function installedApps(args = {}) {
     const all = Array.isArray(inventory.rows) ? inventory.rows : [inventory.rows];
     return { backend:inventory.backend, rows:all.map(normalizeInstalledApp).filter(Boolean) };
   }, { refresh:args.refresh === true });
-  return jsonResult(installedAppsPayload(rows, { backend, filter, limit }));
+  return jsonResult(installedAppsPayload(rows, { backend, filter, limit, offset }));
 }

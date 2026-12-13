@@ -258,7 +258,7 @@ For source-linked developer documentation alongside local computer access, combi
 with, [DesktopCommanderMCP](https://github.com/wonderwhy-er/DesktopCommanderMCP) or any other MCP
 server.
 
-**93 granular device operations, 178 hosted production definitions.** Current production advertises 167 device-facing definitions and 11 account/fleet definitions. The [full tool reference](docs/TOOLS.md) distinguishes standalone operations from the local runtime and legacy compact profile.
+**95 granular device operations, 178 hosted production definitions.** Current production advertises 167 device-facing definitions and 11 account/fleet definitions. The [full tool reference](docs/TOOLS.md) distinguishes standalone operations from the local runtime and legacy compact profile.
 
 **Device runtime surface:**
 
@@ -278,7 +278,7 @@ server.
 | Diagnostics | `service`, `event_log`, `network`, `installed_apps`, `environment`, `audio`, `power_action`, `record_screen` |
 | Documents | `read_document`, `edit_spreadsheet`, `edit_document`, `pdf_action` |
 
-The hosted ReMCP endpoint publishes **178 individually named MCP tools** (167 device-facing and 11 account/fleet), with custom widgets disabled. These represent 87 of the 93 native runtime operations, including expanded action families. The table above lists native runtime families; hosted clients must use the exact names and closed schemas in [the public tool reference](docs/TOOLS.md), not hidden legacy action selectors. Each paired device reports its live supported subset, and unavailable operations fail closed.
+The hosted ReMCP endpoint publishes **178 individually named MCP tools** (167 device-facing and 11 account/fleet), with custom widgets disabled. These represent 87 of the 95 native runtime operations, including expanded action families. The table above lists native runtime families; hosted clients must use the exact names and closed schemas in [the public tool reference](docs/TOOLS.md), not hidden legacy action selectors. Each paired device reports its live supported subset, and unavailable operations fail closed.
 
 ### Tool selection for AI agents
 

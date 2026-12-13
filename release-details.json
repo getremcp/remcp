@@ -1,11 +1,14 @@
 {
-  "version": "0.2.300",
-  "title": "Automatic encrypted desktop policy with device-selected scope.",
+  "version": "0.2.301",
+  "title": "Reviewed AI models, durable privacy mail, faster remote screens and zero-touch reconnect.",
   "changes": [
-    "Add a private one-time remcp e2ee desktop-allow [--view-only] [--no-clipboard] [--remember-browser] policy. The device selects screen-only, screen+input and clipboard; the browser and relay cannot widen it.",
-    "First browser trust shows one native Allow with the browser key and device-selected scope, no code. Remembered keys reconnect without another prompt; revoke/deny removes the allowlist entry and records a denial.",
-    "Enforce view-only and clipboard-less grants on the encrypted control RPC, offer and catalog, not only in UI. Unknown keys remain fail-closed.",
-    "Add browser view-only support, honest labels and a documented media/E2EE audit (HPKE signaling, DTLS-SRTP video, TURN metadata, revocation/lease limits).",
-    "Remove the silent desktop-to-read downgrade for headless/CLI approval; a desktop request now uses the exact local desktop policy or is refused."
+    "Add reviewed read-only Linux software checks: complete installed-app inventory, local APT application/system update candidates, cached package counts, fwupd firmware status and Debian/Ubuntu security metadata, all without refreshing, downloading, installing or deleting anything. Runtime catalog grows to 95 tools; the reviewed public profile remains 178 tools.",
+    "Add a reviewed hosted-model catalog with gpt-6-luna (default) and paid-only gpt-6.2-sol, a per-chat model selector, cache-aware token reservation and settlement, and the additive 20261212_ai_usage_cache_tokens.sql ledger migration.",
+    "Remove the hosted MCP on/off toggle for full-scope paid chat; actions stay entitlement-checked, write approvals and Stop are unchanged. Keep plain chat usable when computer tools are unavailable.",
+    "Add reviewed read-only chat skills, bounded chat artifacts with a paged full-log viewer, read_chat_artifact continuation, auto-run observational reads, and selector/action context for the chosen computer.",
+    "Add zero-touch reconnect for owner-approved devices with a device identity, trust store and the additive 20261212_device_reconnect_trust.sql migration.",
+    "Raise WebRTC screen fidelity, cadence, colour accuracy and declared profile negotiation; add the measured remote-quality benchmark, plan matrix and plan UI, and place the WAN guard in stable mangle PREROUTING.",
+    "Add durable multi-replica privacy-notice outbox leases and SMTP claims with the additive 20261212_privacy_notice_outbox_lease.sql migration, plus outbox status tooling.",
+    "Keep the API inventory, allowance parser, tests and release artifacts in sync with the combined contracts."
   ]
 }

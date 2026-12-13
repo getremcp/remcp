@@ -123,9 +123,10 @@ export function hostedToolNamesForProfile(root, profile = 'compact') {
   if (profile === 'compact') return new Set(COMPACT_HOSTED_TOOLS);
   assert.equal(profile, 'review', 'unknown REMCP_PUBLIC_TOOL_PROFILE');
   const raw = JSON.parse(readFileSync(join(root, 'src/tool-catalog.json'), 'utf8'));
-  assert.ok(Array.isArray(raw) && raw.length === 93, 'review profile requires the current 93-operation runtime catalog');
-  const reviewed = raw.filter(tool => !['browser_devtools','desktop_webrtc_offer','desktop_webrtc_heartbeat','desktop_webrtc_stop','desktop_webrtc_status','desktop_webrtc_control'].includes(tool.name));
-  assert.equal(reviewed.length,87,'review profile excludes only the six explicitly unreviewable runtime operations');
+  assert.ok(Array.isArray(raw) && raw.length === 95, 'review profile requires the current 95-operation runtime catalog');
+  const unreviewable = new Set(['browser_devtools','desktop_webrtc_offer','desktop_webrtc_heartbeat','desktop_webrtc_stop','desktop_webrtc_status','desktop_webrtc_control','inspect_maintenance_scope','inspect_maintenance_logs','inspect_update_availability','inspect_software_updates']);
+  const reviewed = raw.filter(tool => !unreviewable.has(tool.name));
+  assert.equal(reviewed.length,87,'review profile excludes the explicitly unreviewable and optional runtime operations');
   // The public package is dependency-free: derive the exact standalone names
   // from the checked-in runtime schemas without importing the hosted MCP server.
   const prefixes = {
