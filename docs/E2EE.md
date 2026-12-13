@@ -103,6 +103,28 @@ application-delivery trust boundary.
 
 For advanced manual enrollment or recovery, the paired owner may run `remcp e2ee init` and independently compare the full fingerprint. Re-pairing changes the key binding and requires explicit `remcp e2ee rotate` and fresh peer trust.
 
+### Linux login keyring and autologin
+
+On Linux the device identity lives in the owner's Secret Service login
+keyring. GDM autologin has no account password to unlock that keyring
+(`gkr-pam: no password is available for user`), so `secret-tool lookup` exits
+1 with no output. That is **not** a missing identity. The agent probes the
+item metadata with `secret-tool search --all`; the locked item reports
+`Cannot get secret of a locked object`, so the agent keeps encrypted admission
+closed, logs one owner-actionable message and retries with bounded backoff
+instead of exiting into a systemd restart loop. `remcp e2ee status` reports
+`vault:"locked"` and `files-status` reports `identityAvailable:false`;
+existing peers and denials are unchanged.
+
+Recovery is owner-local: unlock the login keyring once (sign in with the
+account password, or unlock the keyring after autologin) and the waiting agent
+reconnects automatically. There is deliberately no plaintext or `0600` file
+identity fallback: it would remove the OS-vault at-rest protection for the
+long-term HPKE key. Do not delete or re-create the keyring item, and do not run
+`remcp e2ee rotate` as a workaround: rotation changes the device key and
+requires fresh approval for every client. A denied browser stays denied until
+the owner explicitly allows it; a locked vault never auto-approves anything.
+
 On the computer hosting the AI MCP client:
 
 ```sh

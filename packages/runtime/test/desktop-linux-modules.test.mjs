@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as linux from '../src/extended/desktop-linux.mjs';
+import { mutterDisplayConfigOwned } from '../src/extended/desktop-linux-displays.mjs';
 
 const modules = [
   'desktop-linux.mjs',
@@ -26,6 +27,13 @@ test('split Linux Desktop adapter preserves exact supported public exports', () 
   for (const [name, fn] of Object.entries(linux)) {
     assert.equal(typeof fn, 'function', name);
   }
+});
+
+test('a missing Mutter DisplayConfig owner is refused before proxy creation', () => {
+  assert.equal(mutterDisplayConfigOwned({ body: [true] }), true);
+  assert.equal(mutterDisplayConfigOwned({ body: [false] }), false);
+  assert.equal(mutterDisplayConfigOwned(null), false);
+  assert.equal(mutterDisplayConfigOwned({ body: [] }), false);
 });
 
 test('all Linux adapter modules remain under the 500-line budget', async () => {

@@ -10,7 +10,7 @@ async function withOwnerVault(task,{report,delay}){
   for(;;){
     try{return await task();}catch(error){
       if(!vaultUnavailable(error))throw error;
-      if(retries===0)report('ReMCP E2EE: owner OS vault is locked. Waiting for unlock; no unencrypted fallback.');
+      if(retries===0)report('ReMCP E2EE: owner OS keyring/Secret Service is locked. Unlock the login keyring once; waiting with no unencrypted fallback.');
       const backoff=Math.min(30_000,3_000*2**Math.min(retries,4));
       retries++;
       await delay(backoff);

@@ -13,7 +13,7 @@ import {autoApproveDecision} from './e2ee-auto-approve.mjs';
 import {requireFilesPolicy,filesPolicyDecision,rememberFilesBrowser} from './e2ee-files-policy.mjs';
 import {
   desktopScopeLabel,desktopToolsForScope,readDesktopPolicy,rememberDesktopBrowser,
-  desktopPolicyDecision,DESKTOP_FULL_SCOPE,
+  desktopPolicyDecision,setDesktopPolicy,DESKTOP_FULL_SCOPE,
 } from './e2ee-desktop-policy.mjs';
 import {FILE_READ_TOOLS,isFileReadMode,validFileReadRoot} from '../e2ee-file-read-policy.mjs';
 
@@ -132,7 +132,7 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
   filesPolicy=requireFilesPolicy,filesDecision=filesPolicyDecision,
   rememberFiles=rememberFilesBrowser,
   desktopPolicy=readDesktopPolicy,desktopDecision=desktopPolicyDecision,
-  rememberDesktop=rememberDesktopBrowser}={}){
+  rememberDesktop=rememberDesktopBrowser,writeDesktopPolicy=setDesktopPolicy}={}){
   let active=null,activeCode=null,closed=false;
   endpoint.setEnrollmentCancelHandler(code=>{
     if(activeCode===code)active?.abort();
@@ -187,6 +187,7 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
         return;
       }
       const desktopRequested=intent.permission==='desktop';
+      let desktopPolicyConfigured=false;
       if(desktopRequested){
         // A device-local desktop policy can replace the per-browser comparison
         // dialog for the owner's own browsers. It never applies to AI clients.
@@ -197,6 +198,7 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
           // per-browser desktop dialog; the owner repairs it locally.
           return;
         }
+        desktopPolicyConfigured=policy?.configured===true;
         if(policy?.configured&&policy.enabled){
           let decision;
           try{decision=await desktopDecision(intent.fingerprint,{directory});}catch{return;}
@@ -257,6 +259,22 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
       }
       if(!await confirm(code,{signal:controller.signal,desktop,assistant})||controller.signal.aborted||closed)return;
       await persist();
+      // One-time local trust: after the owner explicitly allows a desktop
+      // browser through the legacy comparison dialog, remember exactly that
+      // browser key in the device policy so reconnects and fresh enrollments
+      // from the same key need no second code. A new/unknown key still gets
+      // one visible prompt, and revocation/denial always wins. Never create a
+      // policy that the owner disabled, and never re-enable one.
+      if(desktopRequested&&!desktopPolicyConfigured){
+        let latest=null;
+        try{latest=await desktopPolicy({directory});}catch{latest=null;}
+        if(!latest?.configured){
+          try{
+            await writeDesktopPolicy({scope:DESKTOP_FULL_SCOPE,
+              allowedBrowsers:[intent.fingerprint],rememberBrowser:true,enabled:true},{directory});
+          }catch{/* The committed grant still stands; the next request asks again. */}
+        }
+      }
     }catch{/* No authorization on failed dialog, expiry or locked OS vault. */}
     finally{
       clearTimeout(timer);endpoint.rejectEnrollment(code);

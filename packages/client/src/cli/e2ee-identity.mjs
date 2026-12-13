@@ -16,9 +16,8 @@ export function e2eePairingBinding(config){
 }
 // Each record (secret key and pinned client grants) is stored together in the
 // OS vault. A relay/database write cannot add an authorized encryption peer.
-export async function loadDeviceE2eeProfile(config,{directory=configDir}={}) {
+export async function loadDeviceE2eeProfile(config,{directory=configDir,vault=createE2eeVault({directory})}={}) {
   if(config?.e2eeIdentity!==true)return null;
-  const vault=createE2eeVault({directory});
   const record=await vault.read();
   if(!record?.identity||record.deviceId!==config.deviceId||record.pairing!==e2eePairingBinding(config)||!Array.isArray(record.peers))
     throw new Error('E2EE identity missing from OS vault; refusing transport downgrade');

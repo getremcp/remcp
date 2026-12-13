@@ -50,8 +50,9 @@ export async function linuxSecretServiceEnvironment({
 }
 function run(command,args,input='',options={}) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(command,args,{stdio:['pipe','pipe','pipe'],windowsHide:true,...options});
-    let output='',size=0,settled=false;
+    const {captureStderr=false,...spawnOptions}=options;
+    const child=spawn(command,args,{stdio:['pipe','pipe','pipe'],windowsHide:true,...spawnOptions});
+    let output='',stderr='',size=0,settled=false;
     const timer=setTimeout(()=>{child.kill();finish(unavailable());},15000);
     function finish(error,value){if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve(value);}
     child.on('error',()=>finish(unavailable()));
@@ -61,11 +62,26 @@ function run(command,args,input='',options={}) {
       else output+=chunk;
     });
     // security(1) prompts may contain diagnostic output; never forward it or
-    // child input to logs, errors, telemetry, or the remote runtime.
-    child.stderr.resume();
-    child.on('close',code=>finish(null,{code,output}));
+    // child input to logs, errors, telemetry, or the remote runtime. Only the
+    // fixed lock classification below reads a bounded stderr buffer.
+    if(captureStderr){
+      child.stderr.on('data',chunk=>{if(stderr.length<4096)stderr+=chunk.toString('utf8').slice(0,4096-stderr.length);});
+    }else child.stderr.resume();
+    child.on('close',code=>finish(null,{code,output,stderr}));
     child.stdin.end(input);
   });
+}
+// libsecret exits 1 with no stdout for both "not found" and a locked login
+// keyring. `search --all` reaches the item metadata and reports the lock.
+const VAULT_LOCKED=/cannot get secret of a locked object|locked collection|is locked/i;
+export function vaultLookupVerdict({code,output,stderr}={}){
+  if(code===0&&typeof output==='string'&&output.length>0)return 'found';
+  if(VAULT_LOCKED.test(String(stderr||'')))return 'locked';
+  if(code===1&&!output)return 'missing';
+  return 'unavailable';
+}
+export function vaultStderrReportsLock(stderr){
+  return VAULT_LOCKED.test(String(stderr||''));
 }
 const dpapiScript=`
 $ErrorActionPreference='Stop'
@@ -158,9 +174,23 @@ export function createE2eeVault({directory=configDir,profile='device'}={}) {
   async function read() {
     let result;
     if(process.platform==='linux'){
-      result=await run(await secretTool(),['lookup','service',SERVICE,'account',account],
-        '',{env:await linuxSecretServiceEnvironment()});
-      if(result.code===1&&!result.output)return null;
+      const executable=await secretTool(),environment=await linuxSecretServiceEnvironment();
+      result=await run(executable,['lookup','service',SERVICE,'account',account],
+        '',{env:environment,captureStderr:true});
+      const verdict=vaultLookupVerdict(result);
+      if(verdict==='missing'){
+        // A locked login keyring hides an existing item behind exit 1 with no
+        // stdout. Ask libsecret for the item metadata before reporting a
+        // missing identity, so the agent waits for unlock instead of exiting.
+        let probe;
+        try{
+          probe=await run(executable,['search','--all','service',SERVICE],'',
+            {env:environment,captureStderr:true});
+        }catch{probe=null;}
+        if(probe&&vaultStderrReportsLock(probe.stderr))throw unavailable();
+        return null;
+      }
+      if(verdict!=='found')throw unavailable();
     } else if(process.platform==='win32'){
       let ciphertext;
       try {

@@ -19,19 +19,25 @@ if(maintenanceScanAvailable(scanConfig))definitions.push({
  handler:async(args,extra)=>structured(await scanMaintenanceRoot(args,{...scanConfig,signal:extra?.signal})),
 });
 definitions.push({
- name:'inspect_update_availability',title:'Inspect cached package updates',
- description:'Read available Debian-family Linux package versions and local APT archive candidates. Does not contact repositories, refresh lists, download or install packages; cached/not-cached status is reported separately from freshness.',
+ name:'inspect_update_availability',title:'Inspect local package updates',
+ description:'Read available local package updates from the platform package manager: APT on Linux, Homebrew on macOS and WinGet on Windows. Does not refresh package metadata or install packages; cache state is reported separately where available.',
  inputSchema:{type:'object',properties:{},additionalProperties:false},
  annotations:readOnly,
  outputSchema:{type:'object',additionalProperties:true},
  handler:async(args,extra)=>{
   if(!args||Object.keys(args).length)throw Error('invalid_update_inventory_request');
-  return structured(await readAptUpdates({signal:extra?.signal}));
+  if(process.platform==='linux')return structured(await readAptUpdates({signal:extra?.signal}));
+  const report=await inspectSoftwareUpdates('apps',{signal:extra?.signal});
+  if(report.available===false)return structured(report);
+  const updates=report.items.filter(item=>item.name&&item.installed&&item.available)
+   .map(item=>({name:item.name,installed:String(item.installed).split(', ')[0],available:item.available,architecture:'any'}));
+  return structured({source:report.source,freshness:'not_verified',mutated:false,count:updates.length,
+   truncated:report.truncated||report.count>updates.length,updates});
  },
 });
 definitions.push({
  name:'inspect_software_updates',title:'Inspect software updates and vendor advisories',
- description:'Read-only availability checks using the configured platform provider. On Linux, local APT, fwupd and Ubuntu security metadata are used without refreshing or installing; other platforms remain opt-in. May query vendor metadata. Coverage varies and missing providers return an unavailable report, not a clean result.',
+ description:'Read-only availability checks using the configured platform provider. Linux uses local APT, fwupd and Ubuntu security metadata; macOS uses Homebrew and Apple Software Update; Windows uses WinGet and Windows Update Agent. Nothing is installed or refreshed. Missing providers return an unavailable report, not a clean result.',
  inputSchema:{type:'object',properties:{category:{type:'string',enum:['apps','os','drivers','security']}},required:['category'],additionalProperties:false},
  annotations:{...readOnly,openWorldHint:true},
  outputSchema:{type:'object',additionalProperties:true},
@@ -52,7 +58,7 @@ if(maintenanceLogsAvailable())definitions.push({
  },
 });
 export function maintenanceToolSupported(name,{platform=process.platform,env=process.env}={}){
- if(name==='inspect_update_availability')return aptUpdatesAvailable({platform,env});
+ if(name==='inspect_update_availability')return platform==='linux'?aptUpdatesAvailable({platform,env}):softwareUpdateAvailable({platform,env});
  if(name==='inspect_software_updates')return softwareUpdateAvailable({platform,env});
  return true;
 }

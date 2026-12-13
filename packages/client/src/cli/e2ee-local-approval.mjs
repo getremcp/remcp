@@ -12,8 +12,24 @@ import {filesPolicyDecision,requireFilesPolicy} from './e2ee-files-policy.mjs';
 import {requireDesktopPolicy,desktopToolsForScope} from './e2ee-desktop-policy.mjs';
 import {FILE_READ_TOOLS} from '../e2ee-file-read-policy.mjs';
 
-const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000;
+const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000,PROBE_MS=500;
 const unavailable=()=>new Error('Local E2EE approval socket unavailable. Unlock OS vault and restart the paired agent.');
+// A crashed or SIGKILLed agent leaves its UNIX socket path behind. Node's
+// server close unlinks its own path, but a forced exit does not, and the next
+// agent start must not fail forever on that dead inode. Probe first: a live
+// listener (another agent for this owner) is still refused and never replaced.
+function socketIsLive(filename){
+  return new Promise(resolve=>{
+    let settled=false,socket;
+    const finish=value=>{if(settled)return;settled=true;try{socket?.destroy();}catch{}resolve(value);};
+    try{socket=net.createConnection(filename);}catch{finish(false);return;}
+    socket.setTimeout(PROBE_MS);
+    socket.on('connect',()=>finish(true));
+    socket.on('timeout',()=>finish(false));
+    socket.on('error',()=>finish(false));
+    socket.on('end',()=>finish(false));
+  });
+}
 function socketPath(directory){
   if(process.platform==='win32')throw unavailable();
   const dest=path.resolve(directory);
@@ -31,10 +47,20 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
   await fs.mkdir(directory,{recursive:true,mode:0o700});
   await ownerDirectory(directory);
   const filename=socketPath(directory);
-  // Never unlink an existing path: it may be another live agent's socket or
-  // a malicious symlink. An owner must resolve a stale socket explicitly.
-  try{await fs.lstat(filename);throw unavailable();}
-  catch(error){if(error.code!=='ENOENT')throw error;}
+  // Never delete an unknown path and never replace a live listener. Only a
+  // socket owned by this owner that refuses connections is a dead leftover;
+  // move it aside atomically so a concurrent start cannot inherit it, then
+  // bind the current listener. The dead inode is removed after success.
+  let stale=null;
+  try{
+    const stat=await fs.lstat(filename);
+    if(!stat.isSocket()||stat.uid!==process.getuid?.()||(stat.mode&0o077)!==0)throw unavailable();
+    if(await socketIsLive(filename))throw unavailable();
+    stale=filename+'.stale-'+process.pid+'-'+Date.now();
+    await fs.rename(filename,stale);
+  }catch(error){
+    if(error.code!=='ENOENT')throw error;
+  }
   const server=net.createServer(conn=>{
     let text='',settled=false;
     conn.setTimeout(WINDOW_MS);
@@ -112,6 +138,7 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
     const stat=await fs.lstat(filename);
     if(!stat.isSocket()||stat.uid!==process.getuid()||
         (stat.mode&0o077)!==0)throw unavailable();
+    if(stale)await fs.unlink(stale).catch(()=>{});
     endpoint.setEnrollmentListening(true);
     return {path:filename,close:async()=>{
       endpoint.setEnrollmentListening(false);
@@ -125,6 +152,7 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
   }catch(error){
     endpoint.setEnrollmentListening(false);
     server.close();
+    if(stale)await fs.unlink(stale).catch(()=>{});
     throw error;
   }
 }

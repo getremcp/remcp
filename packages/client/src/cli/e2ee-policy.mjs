@@ -32,8 +32,13 @@ async function typedConfirmation(question,expected,{interactive=Boolean(process.
 }
 async function manageFilesPolicy(action,flags){
   if(action==='files-status'){
-    let policy=null,error=null;
+    let policy=null,error=null,identityAvailable=false,vault=null;
     try{policy=await readFilesPolicy();}catch{error='policy_unavailable';}
+    try{identityAvailable=Boolean(await loadDeviceE2eeProfile(await loadConfig()));}
+    catch(cause){
+      identityAvailable=false;
+      vault=/^E2EE OS vault unavailable or locked;/.test(String(cause?.message||''))?'locked':'unavailable';
+    }
     const auto=readAutoApprove();
     console.log(JSON.stringify({
       configured:policy?.configured===true,
@@ -44,7 +49,9 @@ async function manageFilesPolicy(action,flags){
       allowedBrowsers:policy?.allowedBrowsers.length??0,
       rememberBrowser:policy?.rememberBrowser===true,
       deniedBrowsers:auto.denied.length,
-      automatedAvailable:process.platform==='linux',
+      identityAvailable,
+      ...(vault?{vault}:{}),
+      automatedAvailable:process.platform==='linux'&&identityAvailable,
       policyFile:FILES_POLICY_FILE,
       ...(error?{error}:{}),
     },null,2));
@@ -180,20 +187,34 @@ export function setE2eeRequirement(config, required, {
   return restart(next, { deferLinux: true, deferWindows: true });
 }
 
-export async function describeLocalE2ee(config){
+export async function describeLocalE2ee(config,{load=loadDeviceE2eeProfile}={}){
   const requirementConfigured=effectiveE2eeRequirement(config);
   try{
-    const profile=await loadDeviceE2eeProfile(config);
+    const profile=await load(config);
     return {requirementConfigured,identityConfigured:config?.e2eeIdentity===true,
       available:Boolean(profile),
       transport:profile?'remcp-hpke-auth-p256-v1':'tls-only',liveSessionVerified:false,
-      ...(profile?{fingerprint:profile.identity.fingerprint}:{
+      ...(profile?{fingerprint:profile.identity.fingerprint,vault:'available'}:{
+        vault:'available',
         reason:'E2EE identity is not configured; automatic setup requires a paired device and an accessible owner OS vault',
       })};
-  }catch{
+  }catch(error){
+    const message=error instanceof Error?error.message:String(error);
+    // A locked keyring is temporary: keep the agent waiting instead of
+    // reporting a missing identity or asking the owner to re-initialize.
+    const locked=/^E2EE OS vault unavailable or locked;/.test(message);
+    const missing=/identity missing from OS vault/.test(message);
+    const pairing=/pairing/i.test(message);
     return {requirementConfigured,identityConfigured:config?.e2eeIdentity===true,
       available:false,transport:'unavailable',liveSessionVerified:false,
-      reason:'OS vault locked or local pairing no longer matches its encryption identity'};
+      vault:locked?'locked':'unknown',
+      reason:locked
+        ? 'The owner OS keyring (Secret Service) is locked. Unlock the login keyring once; the agent waits and reconnects automatically without a restart.'
+        :missing
+          ? 'The stored encryption identity is missing from the OS vault. Inspect the vault before rotating; a rotation revokes every peer.'
+          :pairing
+            ? 'The local pairing changed since E2EE was initialized. Existing peers are preserved; rotate only after review.'
+            :'The OS vault could not be read. Existing encrypted grants are unchanged; no standard fallback was opened.'};
   }
 }
 // Fixed, label-free owner-local exposition; no arbitrary strings from the socket.

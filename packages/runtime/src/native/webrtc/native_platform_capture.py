@@ -6,10 +6,12 @@ The single user-approved desktop is the only permitted native media source.
 """
 import asyncio
 import ctypes
+import os
 import sys
 
 from aiortc import VideoStreamTrack
 from aiortc.mediastreams import MediaStreamError
+from capture_options import native_capture_options
 from video_profiles import video_profile, prepare_screen_frame, ScreenQoS
 
 
@@ -185,7 +187,7 @@ class NativeDesktopCapture:
             raise ValueError("invalid_native_screen_source")
         if not permission_check(target):
             raise PermissionError("native_screen_permission_or_session_unavailable")
-        self.cursor_embedded = cursor_embedded and source != "avfoundation"
+        self.cursor_embedded = cursor_embedded
         if source == "x11":
             from xorg_capture import X11VideoTrack
             self.player = None
@@ -197,12 +199,8 @@ class NativeDesktopCapture:
         if real_media_player:
             from aiortc.contrib.media import MediaPlayer
             media_player_cls = MediaPlayer
-        if source == "avfoundation":
-            input_name = "Capture screen 0:none"
-            options = {"framerate": str(fps), "pixel_format": "nv12"}
-        else:
-            input_name = "desktop"
-            options = {"framerate": str(fps), "draw_mouse": "1" if self.cursor_embedded else "0"}
+        input_name, options, self.cursor_embedded = native_capture_options(
+            source, self.cursor_embedded, fps)
         self.player = media_player_cls(input_name, format=source, options=options)
         self.track = None
         try:

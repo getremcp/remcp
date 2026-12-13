@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.302 — 2026-12-13
+
+- Add read-only macOS Homebrew/Apple Software Update and Windows WinGet/Windows Update Agent checks, including Windows security classification and precise unavailable reasons. Advertise both software-check tools on Linux, macOS and Windows (95 runtime tools; 178-tool public review profile unchanged).
+- Embed the real macOS pointer in native WebRTC capture and add the reviewed `REMCP_WEBRTC_MAC_CURSOR=0` rollback.
+- Classify a locked Linux OS vault separately from a missing E2EE identity, wait with bounded backoff for unlock, and avoid the Mutter DisplayConfig unhandled rejection during GDM/session transitions.
+
 ## 0.2.301 — 2026-12-13
 
 - Carry the reviewed WebRTC video-profile capability negotiation and fidelity/cadence updates used by the 0.2.301 remote screen release.

@@ -29,12 +29,30 @@ export function unwrapDbus(value) {
   return value;
 }
 
+export function mutterDisplayConfigOwned(reply) {
+  return reply?.body?.[0] === true;
+}
+
 export async function mutterDisplayInventory({ allowUnknownSession = false } = {}) {
   if (!allowUnknownSession && !isWaylandSession()) return null;
   let dbus;
   try { dbus = await import('@jellybrick/dbus-next'); } catch { return null; }
-  const bus = dbus.sessionBus();
+  let bus;
+  try { bus = dbus.sessionBus(); } catch { return null; }
   try {
+    // A GDM/session transition can leave org.gnome.Mutter.DisplayConfig
+    // unowned. dbus-next's proxy/introspection promise rejects after the
+    // awaited call returns, which surfaces as an unhandled rejection. Check
+    // the bus name first and never create that proxy when the service is gone.
+    const owned = await bus.call(new dbus.Message({
+      destination: 'org.freedesktop.DBus',
+      path: '/org/freedesktop/DBus',
+      interface: 'org.freedesktop.DBus',
+      member: 'NameHasOwner',
+      signature: 's',
+      body: ['org.gnome.Mutter.DisplayConfig'],
+    })).catch(() => null);
+    if (!mutterDisplayConfigOwned(owned)) return null;
     const object = await bus.getProxyObject('org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig');
     const iface = object.getInterface('org.gnome.Mutter.DisplayConfig');
     const state = unwrapDbus(await iface.GetCurrentState());

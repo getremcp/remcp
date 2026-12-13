@@ -2,8 +2,9 @@
   "version": 1,
   "protocol": "remcp-media-stdio-v1",
   "files": {
+    "capture_options.py": "658a20a4e97d14ec6e20fecff03ec49eca6121627e8a338cc6cd2607ec5a0c53",
     "gst_frames.py": "e2c1ee3ae6eba92c98d3651e7faf93515fec9b8cb6aa1fbfa478a980750a4078",
-    "native_platform_capture.py": "4cf710557927695db874793d9d0896bc456c53ce00629864fd09aeecc0523fce",
+    "native_platform_capture.py": "5ba752bc5b995e47ff47e5fdd26ef7233402143c7c5d1b1c8d92fe392fb77cec",
     "portal_capture.py": "b4d755ae5f0d78d2248c8d7d0512a977a042db9c32a21c15f5bf15b588dc2f9e",
     "portal_token_store.py": "0997e2f7b971b6f95c3660be647c2256b6b1bbb6a4c743d1e69b170b17bf2b9e",
     "video_profiles.py": "faada96ad3a5a1e95f6ffe0cee8b7044d35168622e271836e3bb4ea22874640c",
