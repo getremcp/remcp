@@ -72,7 +72,9 @@ export function parseWingetUpdates(stdout){
 export function parseWingetCliUpdates(stdout){
  if(typeof stdout!=='string'||Buffer.byteLength(stdout)>1024*1024)throw Error('invalid_software_update_response');
  const lines=stdout.split(/\r?\n/).map(x=>x.trimEnd()).filter(x=>x.trim());
- if(lines.length===1&&lines[0]==='No installed package found matching input criteria.')
+ // A successful WinGet run with no winget-managed packages prints nothing and
+ // exits 0; report a verified empty inventory instead of provider_unavailable.
+ if(!lines.length||(lines.length===1&&lines[0]==='No installed package found matching input criteria.'))
   return result('apps','winget-cli',[],{coverage:'winget_community_source'});
  const header=lines.shift();
  if(!header||!/^Name +Id +Version +Available(?: +Source)?$/.test(header)||!/^[-]{10,}$/.test(lines.shift()??''))

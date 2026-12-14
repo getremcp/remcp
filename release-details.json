@@ -1,14 +1,8 @@
 {
-  "version": "0.2.302",
-  "title": "Reliable AI chat, native macOS/Windows software checks and self-healing E2EE startup.",
+  "version": "0.2.303",
+  "title": "Relay-stable 720p desktop cadence and accurate zero-update Windows software reports.",
   "changes": [
-    "Make managed AI chat work across all paired computers by default while keeping an explicit per-machine pin. The server injects the owner-scoped online/offline inventory, chooses a matching computer instead of asking \"which computer?\", and preserves the selected scope across reconnects.",
-    "Route reviewed chat skills on the server from the user's intent, not a browser menu. Remove the manual skills endpoint/picker, keep the reviewed skill tool allowlists, recover one missed tool-discovery step instead of returning an opaque 400, and use the full action-turn input budget so valid follow-ups are not rejected.",
-    "Add plan/task/reasoning/tool/queue presentation to the AI conversation. Keep the user turn and transcript on failure and expose a manual Retry; map invalid_mcp_action, invalid_hosted_request, hosted_plan_required, provider 502/503/504 and 429 with clear, bounded recovery metadata.",
-    "Require Pro for GPT-6.2 Sol. Starter status no longer advertises Sol, the API rejects a stale selection with hosted_plan_required before reservation or provider dispatch, and premium denial is no longer reported as a 429 allowance limit.",
-    "Replace the wide AI conversation panel with compact shadcn AI Elements: Message Scroller anchors on user turns, a live-edge Latest button, a collapsible history header, suggestion prompts, and atomic model/effort switching that keeps the transcript and scroll position.",
-    "Advertise read-only software checks on Linux, macOS and Windows. macOS uses Homebrew outdated and Apple Software Update; Windows uses WinGet and the Windows Update Agent, including security classification. Keep every check read-only, bounded and explicit about unavailable providers; runtime catalog remains 95 tools and the public review profile remains 178.",
-    "Recover an abandoned owner-local E2EE approval socket, remember one explicit desktop Allow, and classify a locked Linux keyring separately from a missing identity. Wait with bounded backoff for the owner to unlock the vault instead of exiting in a restart loop; expose vault/identityAvailable status and avoid the Mutter DisplayConfig unhandled rejection during session transitions. No plaintext vault and no TLS fallback.",
-    "Embed the real macOS pointer in native WebRTC capture (capture_cursor/capture_mouse_clicks) and keep REMCP_WEBRTC_MAC_CURSOR=0 as the reviewed rollback."
+    "Keep remote desktop at 1280x720 @ 30 fps on TURN-relayed paths: degrade only on sustained loss or a severe RTT spike, recover after three clean reports, and preserve screen resolution across cadence steps. Synthetic relay QA replay moved from 640x360@12 to 1280x720@30; ICE, consent, E2EE and Stop are unchanged.",
+    "Report a successful empty WinGet inventory as a verified zero-upgrade result on Windows instead of provider_unavailable. Windows Update Agent classification and all other platforms are unchanged."
   ]
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.303 — 2026-12-14
+
+- Keep 720p and recover relayed desktop cadence: sustained loss and severe RTT spikes degrade quality, three clean reports recover it, and pixels are preserved until loss persists.
+- Report an empty successful WinGet inventory as verified zero application updates on Windows.
+
 ## 0.2.302 — 2026-12-13
 
 - Add read-only macOS Homebrew/Apple Software Update and Windows WinGet/Windows Update Agent checks, including Windows security classification and precise unavailable reasons. Advertise both software-check tools on Linux, macOS and Windows (95 runtime tools; 178-tool public review profile unchanged).

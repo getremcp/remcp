@@ -69,7 +69,8 @@ test('WinGet CLI accepts the reconciled native table and refuses unsupported or 
  assert.deepEqual(report.items,[{name:'Microsoft Teams',installed:'26288.2004.5269.3420',available:'26304.1215.5447.8183',kind:'application',identifier:'Microsoft.Teams'}]);
  const withoutSource='Name            Id              Version              Available\r\n-------------------------------------------------------------------------\r\nMicrosoft Teams Microsoft.Teams 26288.2004.5269.3420 26304.1215.5447.8183\r\n1 upgrades available.\r\n';
  assert.equal(parseWingetCliUpdates(withoutSource).count,1);
- for(const invalid of [native.replace('1 upgrades','2 upgrades'),native.replace('Microsoft.Teams','Microsoft.T... '),native.replace('Microsoft Teams','Microsoft Tęams'),native.replace('Available','Dostępne'),native.replace(' winget\r\n',' msstore\r\n'),'source agreements were not agreed to',''])assert.throws(()=>parseWingetCliUpdates(invalid));
+ for(const invalid of [native.replace('1 upgrades','2 upgrades'),native.replace('Microsoft.Teams','Microsoft.T... '),native.replace('Microsoft Teams','Microsoft Tęams'),native.replace('Available','Dostępne'),native.replace(' winget\r\n',' msstore\r\n'),'source agreements were not agreed to'])assert.throws(()=>parseWingetCliUpdates(invalid));
+ assert.equal(parseWingetCliUpdates('').count,0);assert.equal(parseWingetCliUpdates('\r\n').source,'winget-cli');
  const calls=[];
  const r=await inspectSoftwareUpdates('apps',{enabled:true,platform:'win32',env:{LOCALAPPDATA:'C:\\Users\\QA\\AppData\\Local'},exists:()=>true,powershell:async()=>{throw Error('module unavailable')},run:async(file,args,options)=>{calls.push({file,args,options});return {stdout:native,code:0}}});
  assert.equal(r.count,1);assert.deepEqual(calls[0].args,['list','--upgrade-available','--source','winget','--disable-interactivity']);

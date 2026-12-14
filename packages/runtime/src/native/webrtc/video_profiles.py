@@ -8,6 +8,7 @@ matrix path remains available but is off because Chrome measured it slightly
 worse (max dE2000 2.04 on the same card).
 """
 import copy
+import logging
 import os
 import re
 
@@ -409,11 +410,26 @@ async def pace_frame(last, fps, now):
 
 
 class ScreenQoS:
-    """Bounded live FPS/resolution adaptation using authenticated RTCP reports.
+    """Bounded FPS adaptation using authenticated RTCP reports.
 
-    aiortc 1.15 reports fractionLost as the raw RTCP byte (0..255).
-    Duplicate reports and missing measurements never drive recovery.
+    Bitrate-bound screen content keeps native resolution and spends reduced
+    bandwidth on cadence; only the deepest level trims pixels. A relayed TURN
+    path adds 40-90 ms RTT, so only sustained loss or a severe RTT spike above
+    the session baseline degrades; three clean reports recover without
+    requiring the historical minimum. aiortc 1.15 reports fractionLost as the
+    raw RTCP byte (0..255); duplicate or missing reports never drive recovery.
     """
+
+    LOSS_BAD = 13      # >=5.1 % of packets lost
+    LOSS_GOOD = 5      # <=2.0 %
+    RTT_BAD = .4       # >=400 ms above the session baseline (relay spike)
+    RTT_GOOD = .1      # <=100 ms above the session baseline
+    DOWN_AFTER = 2
+    UP_AFTER = 3
+    FPS_STEPS = (1.0, .7, .45)
+    SCALE_STEPS = (1.0, 1.0, .75)
+    MIN_FPS = 10
+
     def __init__(self, fps, width, height, now=None):
         import time
         self.now = now or time.monotonic
@@ -425,12 +441,22 @@ class ScreenQoS:
         self.last_poll = float("-inf")
         self.last_frame = None
         self.sender = None
+        self.reason = "initial"
 
     @property
     def budget(self):
-        scale = (1.0, .75, .5)[self.level]
-        fps = max(8, round(self.fps * (1.0, .67, .4)[self.level]))
-        return max(2, int(self.width * scale) // 2 * 2), max(2, int(self.height * scale) // 2 * 2), fps
+        scale = self.SCALE_STEPS[self.level]
+        fps = max(self.MIN_FPS, round(self.fps * self.FPS_STEPS[self.level]))
+        return (max(2, int(self.width * scale) // 2 * 2),
+                max(2, int(self.height * scale) // 2 * 2), fps)
+
+    def _set_level(self, level, reason):
+        if level == self.level:
+            return
+        self.level, self.reason = level, reason
+        logging.getLogger("remcp.webrtc.qos").info(
+            "screen_qos level=%d reason=%s budget=%dx%d@%d",
+            level, reason, *self.budget)
 
     def observe(self, stamp, loss_byte, rtt):
         import math
@@ -443,16 +469,19 @@ class ScreenQoS:
         self.last_report = stamp
         self.baseline = rtt if self.baseline is None else min(rtt, self.baseline + .002)
         excess = rtt - self.baseline
-        bad = loss_byte >= 13 or excess >= .12
-        good = loss_byte <= 2 and excess <= .035
+        lossy = loss_byte >= self.LOSS_BAD
+        bad = lossy or excess >= self.RTT_BAD
+        good = loss_byte <= self.LOSS_GOOD and excess <= self.RTT_GOOD
         self.bad = self.bad + 1 if bad else 0
         self.good = self.good + 1 if good else 0
-        if self.bad >= 2 and self.level < 2:
-            self.level += 1
-            self.bad = self.good = 0
-        elif self.good >= 5 and self.level > 0:
-            self.level -= 1
-            self.bad = self.good = 0
+        if self.bad >= self.DOWN_AFTER and self.level < len(self.FPS_STEPS) - 1:
+            self.bad = 0
+            self.good = 0
+            self._set_level(self.level + 1, "loss" if lossy else "rtt")
+        elif self.good >= self.UP_AFTER and self.level > 0:
+            self.bad = 0
+            self.good = 0
+            self._set_level(self.level - 1, "recovered")
 
     async def pace(self):
         now = self.now()

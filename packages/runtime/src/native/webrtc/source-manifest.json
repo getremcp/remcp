@@ -7,7 +7,7 @@
     "native_platform_capture.py": "5ba752bc5b995e47ff47e5fdd26ef7233402143c7c5d1b1c8d92fe392fb77cec",
     "portal_capture.py": "b4d755ae5f0d78d2248c8d7d0512a977a042db9c32a21c15f5bf15b588dc2f9e",
     "portal_token_store.py": "0997e2f7b971b6f95c3660be647c2256b6b1bbb6a4c743d1e69b170b17bf2b9e",
-    "video_profiles.py": "faada96ad3a5a1e95f6ffe0cee8b7044d35168622e271836e3bb4ea22874640c",
+    "video_profiles.py": "f20547aa9c06ac22afcb157dedd67d1d35aa0ae52bb54a63416f9d79fef15f9a",
     "xorg_capture.py": "4dc6c4e4f0b361bb10ea7147536109af99ae535eaf1318205b20eadd2d533579",
     "session_lease.py": "e77095eaca656cc37a17660de8f9484453ab17e56b160155dfd76503346d2f23",
     "synthetic_track.py": "7e5025c655c287b220fb70613b59ef50c9f076bea36a46a7690f3ddb719c1363",
