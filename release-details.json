@@ -1,8 +1,7 @@
 {
-  "version": "0.2.303",
-  "title": "Relay-stable 720p desktop cadence and accurate zero-update Windows software reports.",
+  "version": "0.2.304",
+  "title": "Windows WinGet inventory works through the App Execution Alias.",
   "changes": [
-    "Keep remote desktop at 1280x720 @ 30 fps on TURN-relayed paths: degrade only on sustained loss or a severe RTT spike, recover after three clean reports, and preserve screen resolution across cadence steps. Synthetic relay QA replay moved from 640x360@12 to 1280x720@30; ICE, consent, E2EE and Stop are unchanged.",
-    "Report a successful empty WinGet inventory as a verified zero-upgrade result on Windows instead of provider_unavailable. Windows Update Agent classification and all other platforms are unchanged."
+    "Run the fixed per-user WinGet App Execution Alias directly instead of gating on existsSync, which cannot see the Windows reparse point. Windows application update checks now return the CLI inventory (including an accurate zero) instead of provider_unavailable; the structured module path and table parser are unchanged."
   ]
 }

@@ -72,9 +72,12 @@ test('WinGet CLI accepts the reconciled native table and refuses unsupported or 
  for(const invalid of [native.replace('1 upgrades','2 upgrades'),native.replace('Microsoft.Teams','Microsoft.T... '),native.replace('Microsoft Teams','Microsoft Tęams'),native.replace('Available','Dostępne'),native.replace(' winget\r\n',' msstore\r\n'),'source agreements were not agreed to'])assert.throws(()=>parseWingetCliUpdates(invalid));
  assert.equal(parseWingetCliUpdates('').count,0);assert.equal(parseWingetCliUpdates('\r\n').source,'winget-cli');
  const calls=[];
- const r=await inspectSoftwareUpdates('apps',{enabled:true,platform:'win32',env:{LOCALAPPDATA:'C:\\Users\\QA\\AppData\\Local'},exists:()=>true,powershell:async()=>{throw Error('module unavailable')},run:async(file,args,options)=>{calls.push({file,args,options});return {stdout:native,code:0}}});
- assert.equal(r.count,1);assert.deepEqual(calls[0].args,['list','--upgrade-available','--source','winget','--disable-interactivity']);
- assert.equal(calls[0].file,'C:\\Users\\QA\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe');
+ const fixed={file:'C:\\Users\\QA\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe',args:['list','--upgrade-available','--source','winget','--disable-interactivity']};
+ for(const exists of [()=>true,()=>false]){
+  calls.length=0;
+  const r=await inspectSoftwareUpdates('apps',{enabled:true,platform:'win32',env:{LOCALAPPDATA:'C:\\Users\\QA\\AppData\\Local'},exists,powershell:async()=>{throw Error('module unavailable')},run:async(file,args,options)=>{calls.push({file,args,options});return {stdout:native,code:0}}});
+  assert.equal(r.count,1);assert.deepEqual(calls[0].args,fixed.args);assert.equal(calls[0].file,fixed.file);
+ }
 });
 
 test('macOS apps use Homebrew without auto-update and OS uses Apple softwareupdate',async()=>{
@@ -99,5 +102,7 @@ test('Windows WUA and WinGet failures return precise unavailable reports',async(
  const security=await inspectSoftwareUpdates('security',{platform:'win32',enabled:true,powershell:async()=>({stdout:JSON.stringify([{name:'Security update',kb:['123'],severity:'Critical',security:true}])})});
  assert.equal(security.count,1);assert.equal(security.items[0].kind,'windows-security-update');
  const apps=await inspectSoftwareUpdates('apps',{platform:'win32',enabled:true,env:{LOCALAPPDATA:'C:\\Users\\QA\\AppData\\Local'},exists:()=>false,powershell:async()=>{throw Error('module unavailable')}});
- assert.equal(apps.available,false);assert.equal(apps.unavailableReason,'winget_unavailable');
+ assert.equal(apps.available,false);assert.equal(apps.unavailableReason,'winget_query_failed');
+ const noLocal=await inspectSoftwareUpdates('apps',{platform:'win32',enabled:true,env:{},exists:()=>false,powershell:async()=>{throw Error('module unavailable')}});
+ assert.equal(noLocal.available,false);assert.equal(noLocal.unavailableReason,'winget_unavailable');
 });

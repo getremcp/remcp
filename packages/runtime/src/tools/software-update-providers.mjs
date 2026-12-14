@@ -164,7 +164,9 @@ export async function inspectSoftwareUpdates(category,{enabled,platform=process.
    report=parseWingetUpdates(r.stdout);
   }catch{
    signal?.throwIfAborted();
-   if(!cli||!exists(cli))return unavailableReport('apps','winget_unavailable');
+   // A Windows App Execution Alias is executable by CreateProcess but is not
+   // visible to stat/existsSync; attempt the fixed per-user alias instead.
+   if(!cli)return unavailableReport('apps','winget_unavailable');
    try{report=parseWingetCliUpdates((await run(cli,['list','--upgrade-available','--source','winget','--disable-interactivity'],{...options,timeout:40000})).stdout);}
    catch{signal?.throwIfAborted();return unavailableReport('apps','winget_query_failed');}
   }

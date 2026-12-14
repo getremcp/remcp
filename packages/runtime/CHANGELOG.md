@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.304 — 2026-12-14
+
+- Run the fixed per-user WinGet App Execution Alias without a stat gate so Windows application update checks return the CLI inventory instead of `provider_unavailable`.
+
 ## 0.2.303 — 2026-12-14
 
 - Keep 720p and recover relayed desktop cadence: sustained loss and severe RTT spikes degrade quality, three clean reports recover it, and pixels are preserved until loss persists.
