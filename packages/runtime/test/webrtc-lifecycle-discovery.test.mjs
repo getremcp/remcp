@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {advertisedExtendedTools} from '../src/extended/catalog.mjs';
-import {createDesktopWebRtcBridge} from '../src/extended/desktop-webrtc-bridge.mjs';
+import {createDesktopWebRtcBridge,shutdownDesktopWebRtc} from '../src/extended/desktop-webrtc-bridge.mjs';
 
 test('active capture keeps lifecycle reachable when fresh desktop discovery fails closed',async()=>{
   const tools=await advertisedExtendedTools({webrtc_pilot:false,desktop_session:false},
@@ -37,4 +37,8 @@ test('encrypted clients can discover motion without granting input or accepting 
   await assert.rejects(bridge.offer({...offer,video_profile:'motion120'}),/Invalid bounded video profile/);
   await assert.rejects(bridge.offer({...offer,video_profile:'motion',input_control:'yes'}),/Invalid input consent/);
   assert.equal(bridge.hasSession,false);
+});
+
+test('runtime shutdown hook closes an idle media bridge before exit',async()=>{
+  assert.equal(await shutdownDesktopWebRtc(),false);
 });

@@ -7,6 +7,7 @@ import { allExtendedTools, extendedToolDefinitions } from './extended/catalog.mj
 import { supportedRuntimeToolDefinitions } from './tool-availability.mjs';
 import { describeConfig, configurationError, runtimeConfigDir } from './config.mjs';
 import { shutdownSessions, startSessionSweeper } from './sessions.mjs';
+import { shutdownDesktopWebRtc } from './extended/desktop-webrtc-bridge.mjs';
 import { flush, setTelemetrySink, shutdownTelemetry, telemetryEnabled } from './telemetry.mjs';
 import { VERSION } from './version.mjs';
 import { verifyWindowsInterop } from './native/windows/verify.mjs';
@@ -118,6 +119,15 @@ let shutdownStarted = false;
 async function shutdown(code = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
+  // A normal SIGTERM/SIGINT must stop native capture and persist the confirmed
+  // session before the runtime exits. An abrupt kill cannot run this hook and
+  // remains fail-closed in the signaling quarantine.
+  try {
+    await Promise.race([
+      shutdownDesktopWebRtc(),
+      new Promise(resolve => setTimeout(resolve, 6000)),
+    ]);
+  } catch {}
   const deadline = Date.now() + SHUTDOWN_BUDGET_MS;
   shutdownSessions();
   try {

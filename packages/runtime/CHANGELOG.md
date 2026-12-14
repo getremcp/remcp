@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.306 — 2026-12-14
+
+- Stop native WebRTC capture and persist the confirmed Stop tombstone on graceful runtime shutdown before exit. Abrupt kill remains fail-closed.
+
 ## 0.2.305 — 2026-12-14
 
 - Persist the exact native-confirmed WebRTC Stop session so an agent restart can answer a late Stop idempotently without reopening capture. A failed or unconfirmed Stop writes nothing and remains fail-closed.

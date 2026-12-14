@@ -488,6 +488,7 @@ const bridge=createDesktopWebRtcBridge();
 // Existing-session lifecycle RPCs cannot grant capture or input. Keep Stop
 // reachable while native exit is pending, even if discovery becomes unavailable.
 export const desktopWebRtcSessionAvailable=()=>bridge.hasSession;
+export const shutdownDesktopWebRtc=()=>bridge.shutdown();
 export const desktopWebRtcHandlers={
   desktop_webrtc_offer:(args,extra)=>bridge.offer(args,extra),
   desktop_webrtc_heartbeat:(args,extra)=>bridge.heartbeat(args,extra),

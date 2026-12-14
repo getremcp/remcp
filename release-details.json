@@ -1,7 +1,7 @@
 {
-  "version": "0.2.305",
-  "title": "Native Stop survives an agent restart without reopening capture.",
+  "version": "0.2.306",
+  "title": "Graceful runtime shutdown stops native capture and persists Stop evidence.",
   "changes": [
-    "Persist the exact confirmed-exited WebRTC session ID in the owner-private runtime config. A late Stop for that session after an agent restart is acknowledged idempotently, so the signaling quarantine can clear and reconnect without a capture restart. A failed or unconfirmed Stop never writes a tombstone and remains fail-closed."
+    "On SIGTERM/SIGINT the runtime now waits up to six seconds for the WebRTC bridge to stop the capture worker and write the confirmed session tombstone before exiting. A normal agent restart can release the signaling Stop quarantine without reopening capture; an abrupt SIGKILL still fails closed."
   ]
 }
