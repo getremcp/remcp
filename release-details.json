@@ -1,7 +1,7 @@
 {
-  "version": "0.2.304",
-  "title": "Windows WinGet inventory works through the App Execution Alias.",
+  "version": "0.2.305",
+  "title": "Native Stop survives an agent restart without reopening capture.",
   "changes": [
-    "Run the fixed per-user WinGet App Execution Alias directly instead of gating on existsSync, which cannot see the Windows reparse point. Windows application update checks now return the CLI inventory (including an accurate zero) instead of provider_unavailable; the structured module path and table parser are unchanged."
+    "Persist the exact confirmed-exited WebRTC session ID in the owner-private runtime config. A late Stop for that session after an agent restart is acknowledged idempotently, so the signaling quarantine can clear and reconnect without a capture restart. A failed or unconfirmed Stop never writes a tombstone and remains fail-closed."
   ]
 }

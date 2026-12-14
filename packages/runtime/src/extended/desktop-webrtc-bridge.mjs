@@ -4,7 +4,8 @@ import {createWebRtcSessionControl} from './desktop-webrtc-control.mjs';
 // private stdio. Native capture still requires the operating system permission.
 import {spawn} from 'node:child_process';
 import {StringDecoder} from 'node:string_decoder';
-import {existsSync,lstatSync} from 'node:fs';
+import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import {jsonResult} from './common.mjs';
@@ -40,6 +41,51 @@ function trustedLocalFile(filename,platform=process.platform,env=process.env){
   }catch{return false;}
 }
 
+const STOP_TOMBSTONE='webrtc-last-stop.json';
+const STOP_TOMBSTONE_MAX_BYTES=4096;
+function stopStatePath(env){
+  const dir=env.REMCP_RUNTIME_CONFIG_DIR||path.join(os.homedir(),'.config','remcp');
+  return path.join(dir,STOP_TOMBSTONE);
+}
+// A confirmed worker exit is native Stop evidence. Persist only the exact
+// session ID in the owner-private runtime config so an agent restart can
+// idempotently answer a late Stop for that same session. A failed or
+// unconfirmed Stop never writes this file and remains fail-closed.
+function trustedStopTombstone(filename,platform){
+  try{
+    if(!filename||!path.isAbsolute(filename)||!existsSync(filename))return null;
+    const info=lstatSync(filename);
+    if(!info.isFile()||info.isSymbolicLink()||info.size<1||info.size>STOP_TOMBSTONE_MAX_BYTES)return null;
+    // Windows mode bits do not describe ACLs; the runtime config directory is
+    // already owner-private. POSIX additionally requires owner-only mode/UID.
+    if(platform!=='win32'&&((info.mode&0o077)!==0||
+      (typeof process.getuid==='function'&&info.uid!==process.getuid())))return null;
+    return info;
+  }catch{return null}
+}
+function readStopTombstone(filename,platform){
+  try{
+    if(!trustedStopTombstone(filename,platform))return null;
+    const value=JSON.parse(readFileSync(filename,'utf8'));
+    return value?.version===1&&typeof value.sessionId==='string'&&UUID.test(value.sessionId)
+      ?value.sessionId:null;
+  }catch{return null}
+}
+function writeStopTombstone(filename,sessionId){
+  if(!filename||!path.isAbsolute(filename)||!UUID.test(sessionId||''))return;
+  let temporary;
+  try{
+    mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
+    temporary=filename+'.'+process.pid+'.'+Date.now()+'.tmp';
+    writeFileSync(temporary,JSON.stringify({version:1,sessionId,exitedAt:new Date().toISOString()})+'\n',
+      {mode:0o600,flag:'wx'});
+    chmodSync(temporary,0o600);
+    renameSync(temporary,filename);
+  }catch{
+    if(temporary){try{unlinkSync(temporary);}catch{}}
+  }
+}
+
 export function webRtcWorkerAvailable(env=process.env,platform=process.platform){
   if(env.REMCP_WEBRTC_RUNTIME_PILOT!=='1'||!workerSource(env,platform))return false;
   if(env.REMCP_WEBRTC_FROZEN_WORKER){
@@ -64,6 +110,7 @@ export function createDesktopWebRtcBridge({
   workerAvailable=webRtcWorkerAvailable,
   killProcessTree=windowsKillWorkerTree,
   privateTurnReader=readWindowsPrivateTurn,
+  stopStateFile=stopStatePath(env),
   stopExitTimeoutMs=5_000,frozenStopExitTimeoutMs=15_000,
   terminationEscalationMs=3_000,
 }={}){
@@ -76,7 +123,7 @@ export function createDesktopWebRtcBridge({
     throw new RangeError('Invalid WebRTC native Stop exit deadline');
   let child=null, current=null, active=false, started=0, seen=0;
   let stdout='', sequence=0, clock=null, pendingExit=null,offerGeneration=0;
-  let lastExitedSession=null,inputEnabled=false,inputStopping=false,inputEpoch='',stopRequest=null,controlPeer=null;
+  let lastExitedSession=readStopTombstone(stopStateFile,platform),inputEnabled=false,inputStopping=false,inputEpoch='',stopRequest=null,controlPeer=null;
   const waits=new Map();
 
   function rejectWaits(){
@@ -109,6 +156,7 @@ export function createDesktopWebRtcBridge({
       if(escalation)clearTimeout(escalation);
       if(pendingExit===marker)pendingExit=null;
       lastExitedSession=session;
+      writeStopTombstone(stopStateFile,session);
       confirmExit(true);
     };
     // Node may emit error + close without exit when spawning the worker fails.
