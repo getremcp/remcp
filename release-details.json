@@ -1,7 +1,8 @@
 {
-  "version": "0.2.306",
-  "title": "Graceful runtime shutdown stops native capture and persists Stop evidence.",
+  "version": "0.2.307",
+  "title": "Faster Windows encrypted authorization checks.",
   "changes": [
-    "On SIGTERM/SIGINT the runtime now waits up to six seconds for the WebRTC bridge to stop the capture worker and write the confirmed session tombstone before exiting. A normal agent restart can release the signaling Stop quarantine without reopening capture; an abrupt SIGKILL still fails closed."
+    "Windows E2EE authorization lookups now reuse authenticated metadata only while the on-disk vault ciphertext and directory identity remain unchanged. Control, read and Windows files lookups still validate the encrypted snapshot on every call, fall back to a full read when a mode changes, and preserve desktop scope and grant identifiers fail-closed.",
+    "The cabinet keeps Auto desktop sessions on the stable 720p30 Smooth profile instead of upgrading to Motion, reports receiver FPS only after a measured frame delta, shows clear Docker unavailability instead of gateway-retried errors, and grounds reviewed AI skill answers in verified maintenance inspections."
   ]
 }

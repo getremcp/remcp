@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.307 — 2026-12-15
+
+- Version alignment with ReMCP 0.2.307. The Windows encrypted authorization optimization is in the client package; the runtime source behavior is unchanged.
+
 ## 0.2.306 — 2026-12-14
 
 - Stop native WebRTC capture and persist the confirmed Stop tombstone on graceful runtime shutdown before exit. Abrupt kill remains fail-closed.

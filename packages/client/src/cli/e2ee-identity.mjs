@@ -22,18 +22,32 @@ export async function loadDeviceE2eeProfile(config,{directory=configDir,vault=cr
   if(!record?.identity||record.deviceId!==config.deviceId||record.pairing!==e2eePairingBinding(config)||!Array.isArray(record.peers))
     throw new Error('E2EE identity missing from OS vault; refusing transport downgrade');
   const identity=await importE2eeIdentity(record.identity);
-  // Only peers already admitted to the dedicated mode at startup use the
-  // optimized Windows metadata path. A changed mode requires a new profile.
-  const windowsPeers=new Set(record.peers.filter(peer=>peer?.mode==='windows-files-read').map(peer=>peer.fingerprint));
+  // Read-only and control peers can use the same Windows authorization reader:
+  // it still re-reads and validates the ciphertext snapshot on every lookup and
+  // only reuses decrypted authorization metadata while that ciphertext and its
+  // directory identity are byte-for-byte unchanged. File scopes keep their
+  // existing dedicated mode handling.
+  const optimizedModes=new Set(['windows-files-read','control','read']);
+  const windowsPeers=new Map(record.peers.filter(peer=>optimizedModes.has(peer?.mode)).map(peer=>[peer.fingerprint,peer.mode]));
+  const binding=e2eePairingBinding(config);
+  const valid=current=>current?.deviceId===config.deviceId&&current.pairing===binding&&
+    current.identity?.publicKey===identity.publicKey;
   return {identity,getPeer:async fingerprint=>{
-    // Only the dedicated Windows file mode uses the metadata cache; existing
-    // control/read modes retain their original full OS-vault read semantics.
-    const optimized=Boolean(vault.readAuthorization&&windowsPeers.has(fingerprint));
-    const current=await (optimized?vault.readAuthorization():vault.read());
-    if(current?.deviceId!==config.deviceId||current.pairing!==e2eePairingBinding(config)||
-        current.identity?.publicKey!==identity.publicKey)return null;
-    const peer=current.peers?.find(peer=>peer.fingerprint===fingerprint)||null;
-    return optimized&&peer?.mode!=='windows-files-read'?null:peer;
+    const canOptimize=Boolean(vault.readAuthorization);
+    let optimized=canOptimize&&windowsPeers.has(fingerprint);
+    let current=await (optimized?vault.readAuthorization():vault.read());
+    if(!valid(current))return null;
+    let peer=current.peers?.find(peer=>peer.fingerprint===fingerprint)||null;
+    if(optimized&&peer&&peer.mode!==windowsPeers.get(fingerprint)){
+      // A peer mode change is a vault mutation; fail back to a full read so
+      // the decision cannot inherit the previous mode's metadata path.
+      current=await vault.read();
+      if(!valid(current))return null;
+      peer=current.peers?.find(peer=>peer.fingerprint===fingerprint)||null;
+      optimized=false;
+    }
+    if(peer&&canOptimize&&optimizedModes.has(peer.mode))windowsPeers.set(fingerprint,peer.mode);
+    return peer;
   }};
 }
 export async function initializeDeviceE2ee(config,{directory=configDir,rotate=false,

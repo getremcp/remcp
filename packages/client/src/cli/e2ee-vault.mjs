@@ -132,20 +132,7 @@ function windowsAuthorizationReader({directory,file,account}){
     }finally{await h.close();}
   };
   const matches=(a,b)=>a?.cipher===b.cipher&&a.dir===b.dir;
-  const project=r=>{
-    if(!r||typeof r.deviceId!=='string'||typeof r.pairing!=='string'||typeof r.identity?.publicKey!=='string'||!Array.isArray(r.peers)||r.peers.length>32)throw unavailable();
-    const peers=r.peers.map(p=>{
-      if(!p||typeof p.fingerprint!=='string'||typeof p.publicKey!=='string'||typeof p.mode!=='string')throw unavailable();
-      return {fingerprint:p.fingerprint,publicKey:p.publicKey,mode:p.mode,
-        ...(p.tools===undefined?{}:{tools:Array.isArray(p.tools)?p.tools.map(t=>typeof t==='string'?t:null):null}),
-        ...(typeof p.fileRoot==='string'?{fileRoot:p.fileRoot}:{}),
-        ...(typeof p.fileRootIdentity==='string'?{fileRootIdentity:p.fileRootIdentity}:{}),
-        ...(typeof p.fileGrantId==='string'?{fileGrantId:p.fileGrantId}:{}),
-        ...(typeof p.label==='string'?{label:p.label}:{})};
-    });
-    if(new Set(peers.map(p=>p.fingerprint)).size!==peers.length)throw unavailable();
-    return {deviceId:r.deviceId,pairing:r.pairing,identity:{publicKey:r.identity.publicKey},peers};
-  };
+  const project=projectWindowsVaultRecord;
   return ()=>{
     const job=tail.then(async()=>{try{
       const first=await snapshot();
@@ -155,6 +142,29 @@ function windowsAuthorizationReader({directory,file,account}){
     }catch(error){cached=null;if(error.code==='ENOENT')return null;throw unavailable();}});
     tail=job.catch(()=>{});return job;
   };
+}
+// Authorization metadata only: desktop scope and grant identifiers must stay
+// fail-closed when a stored record is malformed. Never carry private keys.
+export function projectWindowsVaultRecord(r){
+  if(!r||typeof r.deviceId!=='string'||typeof r.pairing!=='string'||typeof r.identity?.publicKey!=='string'||!Array.isArray(r.peers)||r.peers.length>32)throw unavailable();
+  const peers=r.peers.map(p=>{
+    if(!p||typeof p.fingerprint!=='string'||typeof p.publicKey!=='string'||typeof p.mode!=='string')throw unavailable();
+    const desktopScope=p.desktopScope===undefined?undefined:
+      p.desktopScope!==null&&typeof p.desktopScope==='object'&&!Array.isArray(p.desktopScope)&&
+      Object.keys(p.desktopScope).sort().join(',')==='clipboard,input'&&
+      typeof p.desktopScope.input==='boolean'&&typeof p.desktopScope.clipboard==='boolean'
+        ?{input:p.desktopScope.input,clipboard:p.desktopScope.clipboard}:null;
+    return {fingerprint:p.fingerprint,publicKey:p.publicKey,mode:p.mode,
+      ...(p.tools===undefined?{}:{tools:Array.isArray(p.tools)?p.tools.map(t=>typeof t==='string'?t:null):null}),
+      ...(desktopScope===undefined?{}:{desktopScope}),
+      ...(p.peerGrantId===undefined?{}:{peerGrantId:typeof p.peerGrantId==='string'?p.peerGrantId:null}),
+      ...(typeof p.fileRoot==='string'?{fileRoot:p.fileRoot}:{}),
+      ...(typeof p.fileRootIdentity==='string'?{fileRootIdentity:p.fileRootIdentity}:{}),
+      ...(typeof p.fileGrantId==='string'?{fileGrantId:p.fileGrantId}:{}),
+      ...(typeof p.label==='string'?{label:p.label}:{})};
+  });
+  if(new Set(peers.map(p=>p.fingerprint)).size!==peers.length)throw unavailable();
+  return {deviceId:r.deviceId,pairing:r.pairing,identity:{publicKey:r.identity.publicKey},peers};
 }
 export function createE2eeVault({directory=configDir,profile='device'}={}) {
   if(!['device','client','device-trust'].includes(profile))throw new Error('Invalid E2EE vault profile');
