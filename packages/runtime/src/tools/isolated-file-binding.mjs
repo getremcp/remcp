@@ -11,7 +11,7 @@ async function mountId(handle){
  if(matches.length!==1)refused();
  return matches[0][1];
 }
-async function inspect(path,handle){
+async function inspectLinux(path,handle){
  if(!Number.isSafeInteger(handle?.fd)||handle.fd<0)refused();
  const before=await handle.stat({bigint:true});
  if(!before.isDirectory()&&!before.isFile()||before.isFile()&&before.nlink!==1n)refused();
@@ -22,9 +22,22 @@ async function inspect(path,handle){
  if(snapshot(after)!==snapshot(before))refused();
  return {identity:identity(after),snapshot:snapshot(after),mount};
 }
+async function inspectDarwin(path,handle){
+ if(!Number.isSafeInteger(handle?.fd)||handle.fd<0)refused();
+ const before=await handle.stat({bigint:true});
+ if(!before.isDirectory()&&!before.isFile()||before.isFile()&&before.nlink!==1n)refused();
+ const logical=await lstat(path,{bigint:true});
+ if(snapshot(logical)!==snapshot(before)||await realpath(path)!==path)refused();
+ const after=await handle.stat({bigint:true});
+ if(snapshot(after)!==snapshot(before))refused();
+ // The root and leaf must stay on one filesystem; macOS exposes no procfs
+ // mount id, so the st_dev value is the available mount identity.
+ return {identity:identity(after),snapshot:snapshot(after),mount:'dev:'+String(after.dev)};
+}
+const inspect=(path,handle)=>process.platform==='darwin'?inspectDarwin(path,handle):inspectLinux(path,handle);
 export async function assertIsolatedBinding(path,handle,root,rootHandle,expected){
  try{
-  if(process.platform!=='linux'||typeof root!=='string'||root==='/'||
+  if(!['linux','darwin'].includes(process.platform)||typeof root!=='string'||root==='/'||
    !(path===root||path.startsWith(root+'/')))refused();
   const base=await inspect(root,rootHandle),leaf=await inspect(path,handle);
   const end=await inspect(root,rootHandle);

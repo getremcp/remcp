@@ -11,7 +11,7 @@ import {createAgentE2eeEndpoint} from '../src/agent-e2ee-endpoint.mjs';
 import {createE2eeDeviceClient} from '../src/agent-e2ee-client.mjs';
 import {createIsolatedFileRuntimePool} from '../src/agent-e2ee-file-runtime.mjs';
 import {captureFileReadRootIdentity,FILE_READ_TOOLS} from '../src/e2ee-file-read-policy.mjs';
-test('four maximum isolated transfers release confirmed ciphertext without evicting execution history',{skip:process.platform!=='linux',timeout:60000},async()=>{
+test('four maximum isolated transfers release confirmed ciphertext without evicting execution history',{skip:!['linux','darwin'].includes(process.platform),timeout:60000},async()=>{
 const sandbox=await realpath(await mkdtemp(join(tmpdir(),'remcp-parallel-qa-')));
 const peers=new Map(),fixtures=[],device=await createE2eeIdentity();
 const main={mcp:{},runtimeDown:false,entry:[new URL('../runtime/src/index.mjs',import.meta.url),new URL('../../runtime/src/index.mjs',import.meta.url)].map(fileURLToPath).find(existsSync),callTimeoutMs:35000};

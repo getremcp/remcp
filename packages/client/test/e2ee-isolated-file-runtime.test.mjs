@@ -16,7 +16,7 @@ import {createIsolatedFileRuntimePool} from '../src/agent-e2ee-file-runtime.mjs'
 import {captureFileReadRootIdentity,FILE_READ_TOOLS,validFileReadGrant} from '../src/e2ee-file-read-policy.mjs';
 import {manageE2eePeer,e2eePairingBinding} from '../src/cli/e2ee-identity.mjs';
 
-const linux={skip:process.platform!=='linux',timeout:45000};
+const posix={skip:!['linux','darwin'].includes(process.platform),timeout:45000};
 const entry=[new URL('../runtime/src/index.mjs',import.meta.url),new URL('../../runtime/src/index.mjs',import.meta.url)].map(fileURLToPath).find(existsSync);
 const tools=[...FILE_READ_TOOLS];
 async function setup(t){
@@ -33,7 +33,7 @@ async function setup(t){
  return {sandbox,root,outside,device,owner,grant};
 }
 
-test('new isolated grant is explicit owner-vault authority; legacy and malformed grants never upgrade',linux,async t=>{
+test('new isolated grant is explicit owner-vault authority; legacy and malformed grants never upgrade',posix,async t=>{
  const {sandbox,root,owner,grant}=await setup(t);
  assert.equal(validFileReadGrant(grant),true);
  assert.equal(validFileReadGrant({...grant,mode:'control'}),false);
@@ -50,7 +50,7 @@ test('new isolated grant is explicit owner-vault authority; legacy and malformed
  assert.equal(record.peers[0].mode,'files-read-isolated');
 });
 
-test('isolated worker has only five read tools and internal attestation, even with unrestricted main runtime',linux,async t=>{
+test('isolated worker has only five read tools and internal attestation, even with unrestricted main runtime',posix,async t=>{
  const {root,grant}=await setup(t);
  let main={mcp:{},runtimeDown:false,entry};
  const pool=createIsolatedFileRuntimePool({getMainRuntime:()=>main});
@@ -74,7 +74,7 @@ test('isolated worker has only five read tools and internal attestation, even wi
  assert.equal(pool.get(grant).mcp,null);
 });
 
-test('HPKE uses isolated provider only after authentication; legacy, outside path, writes, revocation and runtime replacement fail closed',linux,async t=>{
+test('HPKE uses isolated provider only after authentication; legacy, outside path, writes, revocation and runtime replacement fail closed',posix,async t=>{
  const {root,outside,device,owner,grant}=await setup(t);
  let ordinaryCalls=0,peer=grant;
  const main={mcp:{listTools:async()=>{ordinaryCalls++;throw Error('main runtime must not be used')},callTool:async()=>{ordinaryCalls++;throw Error('main runtime must not be used')}},runtimeDown:false,entry};
@@ -107,7 +107,7 @@ test('HPKE uses isolated provider only after authentication; legacy, outside pat
  assert.equal(ordinaryCalls,0);
 });
 
-test('isolated runtime refuses root replacement and does not open a stale grant',linux,async t=>{
+test('isolated runtime refuses root replacement and does not open a stale grant',posix,async t=>{
  const {root,grant,sandbox}=await setup(t);
  const main={mcp:{},runtimeDown:false,entry};
  const pool=createIsolatedFileRuntimePool({getMainRuntime:()=>main});
@@ -117,7 +117,7 @@ test('isolated runtime refuses root replacement and does not open a stale grant'
  assert.equal(pool.get(grant).mcp,null);
 });
 
-test('authenticated startup respects the original agent deadline and never starts on a direct tool request',linux,async t=>{
+test('authenticated startup respects the original agent deadline and never starts on a direct tool request',posix,async t=>{
  const {root,device,owner,grant}=await setup(t);
  let starts=0,ordinaryCalls=0,clock=0;
  const provider={get:()=>({mcp:null,runtimeDown:true}),ensure:async()=>{starts++;throw Error('must not start')}};
@@ -133,7 +133,7 @@ test('authenticated startup respects the original agent deadline and never start
  assert.equal(ordinaryCalls,0);
 });
 
-test('same grant shares one worker, separate grants are bounded and reset invalidates all workers',linux,async t=>{
+test('same grant shares one worker, separate grants are bounded and reset invalidates all workers',posix,async t=>{
  const {grant}=await setup(t);
  const main={mcp:{},runtimeDown:false,entry,callTimeoutMs:35000};
  const pool=createIsolatedFileRuntimePool({getMainRuntime:()=>main});
@@ -154,7 +154,7 @@ test('same grant shares one worker, separate grants are bounded and reset invali
  for(const {peer} of other)assert.equal(pool.get(peer).mcp,null);
 });
 
-test('actual agent relay keeps unrestricted primary runtime separate from verified HPKE worker',linux,async t=>{
+test('actual agent relay keeps unrestricted primary runtime separate from verified HPKE worker',posix,async t=>{
  const {sandbox,root,outside,device,owner,grant}=await setup(t);
  assert.ok(entry,'matching source runtime is required');
  const modules=join(sandbox,'modules'),pkg=join(modules,'@example','isolated-runtime');
@@ -240,7 +240,7 @@ test('actual agent relay keeps unrestricted primary runtime separate from verifi
  assert.ok(!(await readdir(temp)).some(name=>name.startsWith('remcp-isolated-file-worker-')),'worker config must be removed after agent stop');
 });
 
-test('four independent roots progress concurrently without weakening cross-root or revocation fences',linux,async t=>{
+test('four independent roots progress concurrently without weakening cross-root or revocation fences',posix,async t=>{
  const {sandbox,device}=await setup(t);
  const peers=new Map(),fixtures=[];
  const main={mcp:{},runtimeDown:false,entry};
@@ -280,7 +280,7 @@ test('four independent roots progress concurrently without weakening cross-root 
  for(const f of fixtures.slice(1))assert.ok(pool.get(f.grant).mcp);
 });
 
-test('isolated provider oversize responses are rejected inside encryption without changing global memory budget',linux,async t=>{
+test('isolated provider oversize responses are rejected inside encryption without changing global memory budget',posix,async t=>{
  const {root,device,owner,grant}=await setup(t);
  const marker='private-oversize-fixture';
  const catalog=tools.map(name=>({name,annotations:{readOnlyHint:true}}));
@@ -302,7 +302,7 @@ test('isolated provider oversize responses are rejected inside encryption withou
  assert.ok(endpoint.pressure().bufferedBytes<1024*1024);
 });
 
-test('isolated directory JSON is descriptor-bound, bounded and never treats hostile names as rows',linux,async t=>{
+test('isolated directory JSON is descriptor-bound, bounded and never treats hostile names as rows',posix,async t=>{
  const {root,outside,device,owner,grant}=await setup(t);
  await mkdir(join(root,'subfolder'));
  await writeFile(join(root,'literal [DIR] name.txt'),'fixture');
@@ -345,7 +345,7 @@ test('isolated directory JSON is descriptor-bound, bounded and never treats host
  assert.match(legacy.content[0].text,/\n\[DIR\] subfolder/);
 });
 
-test('isolated file metadata, digest and binary fragments attest the exact absolute request path',linux,async t=>{
+test('isolated file metadata, digest and binary fragments attest the exact absolute request path',posix,async t=>{
  const {root,grant}=await setup(t);
  const main={mcp:{},runtimeDown:false,entry};
  const pool=createIsolatedFileRuntimePool({getMainRuntime:()=>main});
@@ -368,7 +368,7 @@ test('isolated file metadata, digest and binary fragments attest the exact absol
  assert.equal(info.lineCount,undefined);
 });
 
-test('typed directory responses cap entries and reject aliased directories',linux,async t=>{
+test('typed directory responses cap entries and reject aliased directories',posix,async t=>{
  const {root,grant}=await setup(t);
  const large=join(root,'large');await mkdir(large);
  await Promise.all(Array.from({length:270},(_,i)=>writeFile(join(large,'entry-'+i),'x')));
@@ -384,7 +384,7 @@ test('typed directory responses cap entries and reject aliased directories',linu
  assert.equal((await mcp.callTool({name:'list_directory',arguments:{path:join(root,'alias'),depth:1,format:'json'}})).isError,true);
 });
 
-test('encrypted directory pagination binds every page to the exact unchanged directory snapshot',linux,async t=>{
+test('encrypted directory pagination binds every page to the exact unchanged directory snapshot',posix,async t=>{
  const {root,grant,device,owner}=await setup(t);
  const large=join(root,'pages'),other=join(root,'other');
  await mkdir(large);await mkdir(other);
@@ -414,7 +414,7 @@ test('encrypted directory pagination binds every page to the exact unchanged dir
  await assert.rejects(client.callTool({name:'list_directory',arguments:{path:large,depth:1,format:'json-page',cursor:'invalid'}}));
 });
 
-test('encrypted paged listing reports its hard scan bound without inventing entries',linux,async t=>{
+test('encrypted paged listing reports its hard scan bound without inventing entries',posix,async t=>{
  const {root,grant}=await setup(t);
  const large=join(root,'capped-pages');await mkdir(large);
  for(let start=0;start<4100;start+=100)await Promise.all(Array.from({length:Math.min(100,4100-start)},(_,i)=>writeFile(join(large,'entry-'+String(start+i).padStart(4,'0')),'')));
@@ -434,7 +434,7 @@ test('encrypted paged listing reports its hard scan bound without inventing entr
 });
 
 
-test('isolated file grants refuse multiply linked files through every content and metadata tool',linux,async t=>{
+test('isolated file grants refuse multiply linked files through every content and metadata tool',posix,async t=>{
  const {root,outside,device,owner,grant}=await setup(t);
  const target=join(root,'hardlink.txt');
  await link(join(outside,'secret.txt'),target);
@@ -472,7 +472,7 @@ test('isolated file grants refuse multiply linked files through every content an
 });
 
 
-test('isolated content operations enforce the verified 8 MiB transfer bound before reading or hashing',linux,async t=>{
+test('isolated content operations enforce the verified 8 MiB transfer bound before reading or hashing',posix,async t=>{
  const {root,grant}=await setup(t);
  const target=join(root,'oversize.txt');await writeFile(target,'');
  await truncate(target,8*1024*1024+1);

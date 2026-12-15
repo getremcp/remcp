@@ -8,9 +8,9 @@ The encrypted tool path uses authenticated P-256 DHKEM, HKDF-SHA256 and AES-256-
 
 | Path | Protection | Can the hosted relay/backend access tool payload plaintext? |
 | --- | --- | --- |
-| Hosted ChatGPT/MCP, workspace file transfer, terminal, browser inspection, diagnostics, telemetry, Docker and Kubernetes | HTTPS/WSS (TLS) | **Yes**; not device-to-client E2EE |
+| Hosted ChatGPT/MCP, standard TLS file/terminal workspace surfaces, browser inspection, diagnostics, telemetry, Docker and Kubernetes | HTTPS/WSS (TLS) | **Yes**; not device-to-client E2EE |
 | Independently enrolled local `remcp mcp --device <UUID>` client | Authenticated HPKE for encrypted tool requests/results, inside TLS | **No**, for requests actually using the encrypted bridge; the authorized client and device can read them |
-| Browser encrypted device tools | Browser/device HPKE after independent pinning and enrollment | **No**, for a successfully verified encrypted operation; delivered browser JavaScript and endpoint remain trusted |
+| Browser encrypted device tools, including Files on Linux/macOS/Windows x64 and browser Terminal | Browser/device HPKE after independent pinning and enrollment | **No**, for a successfully verified encrypted operation; delivered browser JavaScript and endpoint remain trusted |
 | Vision+ screen media | WebRTC DTLS-SRTP; TURN forwards media ciphertext | Media transport encryption is **not** evidence of HPKE protection for other workspace tool calls |
 | Encrypted desktop control/SDP | Authenticated HPKE on enrolled control RPC/SDP; WebRTC on media | Only the approved encrypted control path has HPKE protection |
 | Account, device inventory, access rules and usage history | HTTPS/WSS and server access controls | **Yes**; this information is required by the service |
@@ -38,9 +38,10 @@ remcp e2ee auto-approve-off
 ```
 
 This is a local setting in the owner's private agent config directory; the
-hosted relay cannot enable it. When enabled, `read` and `desktop` browser
-enrollments that arrive through the authenticated owner device route are
-approved without the native comparison dialog. The same HPKE device-key
+hosted relay cannot enable it. When enabled, `read`, `desktop`, `files` and
+`terminal` browser enrollments that arrive through the authenticated owner
+device route are approved without the native comparison dialog while still
+requiring an enabled device-local policy for files and terminal. The same HPKE device-key
 binding and expected-device-key check still apply. AI `assistant` grants are
 never auto-approved and keep the separate dialog. Revoking a browser records
 its fingerprint in the local denial list, so auto-approve cannot silently
@@ -173,7 +174,8 @@ user action; losing encrypted capability does not downgrade the active view.
 The account/device-scoped encrypted intent survives reloads in the current browser
 tab when session storage is available; it is not proof or a device grant.
 
-The owner first creates a device-local files policy on the paired Linux computer:
+The owner first creates a device-local files policy on the paired Linux or
+macOS computer (Windows x64 uses the separate NTFS policy described below):
 
 ```sh
 remcp e2ee files-allow --root <CANONICAL_DIRECTORY> [--mode files-read-isolated|files-read] [--remember-browser]
@@ -201,8 +203,10 @@ then pins the device fingerprint only after a successful HPKE catalog/listing
 proof. The browser verifies the authenticated scope and runtime generation on
 every request and rejects a replacement runtime, different boot epoch or account.
 Root selection by the browser, arbitrary filesystem root discovery, writes,
-terminal access, multi-root, Windows automated files approval and macOS
-file-read scope are not supplied. The preview is limited to 128 KiB UTF-8;
+terminal access and multi-root are not supplied. macOS uses the isolated
+read-only worker only; legacy `files-read` remains Linux-only, and Windows x64
+automatic enrollment requires the dedicated NTFS provider and its own policy.
+The preview is limited to 128 KiB UTF-8;
 verified downloads are bounded to 8 MiB to leave room for the agent response
 cache. Larger streaming transfers require a separate resource-lifecycle contract.
 By default the restored local fingerprint is not a live proof and does not send any file requests. After an explicit successful directory verification in the Files workspace, the owner can opt in to reconnect while that panel remains open. AI Workspace still requires an explicit verification. Reconnection waits until the tab is visible and the browser checks the same existing file-specific key and saved device pin, then gets a fresh encrypted listing of the exact approved root. It never writes a new pin, authorizes a folder or stores the selected root across reloads. Changing scope or editing the root, cancellation and rejected verification disarm the opt-in. A failed operation never falls back to TLS. The legacy cabinet remains TLS-only
@@ -210,11 +214,11 @@ for files.
 
 ### Dedicated Linux worker candidate
 
-The new owner-local `files-read-isolated` grant is a separate development-only
-mode. It does not upgrade existing `files-read` grants or change God mode,
-allowedRoots, or the main runtime. The default Files UI creates this scope with
-`remcp e2ee files-allow`; the explicit trust command below remains the advanced
-manual recovery path. The device owner independently verifies the browser
+The new owner-local `files-read-isolated` grant is a separate mode supported
+on Linux and macOS. It does not upgrade existing `files-read` grants or change
+God mode, allowedRoots, or the main runtime. The default Files UI creates this
+scope with `remcp e2ee files-allow`; the explicit trust command below remains
+the advanced manual recovery path. The device owner independently verifies the browser
 fingerprint and explicitly approves one canonical directory:
 
 ```sh
@@ -264,7 +268,10 @@ it disables navigation while busy and clears the listing and file contents on
 failure, cancellation, account/device changes or connection invalidation.
 Each isolated Linux content, metadata and listing operation verifies the
 opened root and target descriptors against their exact current paths, inode
-identity, nanosecond metadata snapshots and kernel mount IDs. A detected
+identity, nanosecond metadata snapshots and kernel mount IDs. On macOS the
+worker uses real directory handles with canonical path, inode and `st_dev`
+filesystem checks; `/System`, `/Library`, `/private/etc`, `/private/var/db`
+and `/private/var/root` are excluded roots. A detected
 root/target replacement, moved directory, or nested mount fails closed.
 Literal dot-prefixed names remain valid, but parent traversal is denied.
 This is application-level revalidation, not an atomic filesystem snapshot,
@@ -279,8 +286,9 @@ Ordinary Unicode names and literal POSIX backslashes remain unchanged; the
 agent, isolated runtime and browser refuse ambiguous paths rather than
 normalizing them to another file. Previously approved ambiguous paths require
 a new, unambiguous owner-approved directory. TLS is not an automatic fallback.
-This Linux grant does not authorize Windows/macOS paths, writes, automatic
-file-root enrollment or production release.
+The isolated grant does not authorize Windows paths, writes or multi-root
+enrollment. macOS automatic file-root enrollment uses the same local policy;
+Windows x64 uses the dedicated NTFS policy below.
 
 ### Windows x64 separate file-read candidate
 
@@ -301,18 +309,29 @@ as native Windows success.
 
 The Windows candidate uses a separate nonexportable browser identity, a
 dedicated source-only NTFS reader, and two local owner authorization stores.
-It does not reuse the Linux grant or expose native file tools to ordinary
-runtime or general HPKE control peers. Approve only a supported canonical
-absolute NTFS directory (not a drive root, UNC share, junction or alias) in
-an interactive PowerShell on the paired Windows computer:
+It does not reuse the Linux/macOS grant or expose native file tools to ordinary
+runtime or general HPKE control peers. Automatic enrollment uses a
+device-local policy with one visible native Allow for the first browser key
+and remembered browsers for later approvals:
+
+```powershell
+remcp e2ee files-allow --root '<APPROVED_DIRECTORY>' --remember-browser
+remcp e2ee files-status
+remcp e2ee files-off
+```
+
+The policy accepts only a supported canonical absolute NTFS directory (not a
+drive root, UNC share, junction or alias). Advanced manual approval remains
+available in an interactive PowerShell on the paired Windows computer:
 
 ```powershell
 remcp e2ee windows-files-trust --root '<APPROVED_DIRECTORY>' --public-key '<BROWSER_PUBLIC_KEY>' --fingerprint '<BROWSER_FINGERPRINT>'
 ```
 
 Independently confirm the full browser fingerprint and explicitly approve.
-The browser's command is display-only, not remote enrollment. Restart the
-agent after approval; grants expire within 24 hours. Locally revoke with
+The browser's command is display-only, not remote enrollment. Automatic
+enrollment creates the same coordinated DPAPI/NTFS grant; the agent opens it
+lazily without a restart. Grants expire within 24 hours. Locally revoke with
 `remcp e2ee windows-files-revoke`. The two-store DPAPI/HKCU design blocks
 the anchor before coordinated mutation and rejects restored ciphertext
 without a matching anchor. Administrators, SYSTEM and the OS owner are
@@ -326,11 +345,46 @@ It does not change Windows ACLs automatically. If storage ACLs or locks are
 unsafe, local repair and explicit reapproval may be required.
 The reader limits file content to 8 MiB and binary chunks to 256 KiB,
 validates root identity and file digest, and rejects unsupported path names
-and reparse points. It does not implement Windows writes or remote
-terminal control. macOS and Windows ARM64 file-read providers are absent.
+and reparse points. It does not implement Windows writes or remote terminal
+control through the file provider. Windows ARM64 file-read providers remain
+absent.
 The native loopback and browser fixture tests are not hosted production
 session evidence; publication, independent review, real owner acceptance
 and latency under sustained maximum-size transfers remain separate gates.
+
+## Encrypted terminal policy
+
+The browser Terminal tab and the Control command center execute commands through
+an authenticated HPKE terminal session instead of the plaintext terminal API.
+The browser uses a dedicated nonexportable `terminal` identity, isolated from
+desktop and files keys. The paired device must first enable its local policy:
+
+```sh
+remcp e2ee terminal-allow [--remember-browser]
+remcp e2ee terminal-status
+remcp e2ee terminal-off
+```
+
+`terminal-allow` prints the fixed scope and requires typing `APPROVE`. The
+device, never the browser or relay, selects the five encrypted terminal tools:
+`get_runtime_info`, `start_process`, `read_process_output`,
+`interact_with_process` and `force_terminate`. A first request from an unknown
+browser key shows ONE visible native Allow with the browser key and that fixed
+scope. Remembered browsers reconnect without another dialog while the policy
+stays enabled and the fingerprint is not denied. `terminal-off` requires typing
+`DISABLE` and leaves existing OS-vault grants in place; revoke each browser
+separately.
+
+Every terminal grant is a distinct exact-tool peer record, so desktop and
+file grants can never call terminal tools and a terminal grant cannot call
+desktop, files or arbitrary runtime tools. The agent rechecks the local
+terminal policy, exact tool scope and revocation before persisting automatic or
+visible approvals. Commands run as the local owner OS user with the runtime's
+normal command guardrails, not an OS sandbox or interactive PTY; Stop remains
+explicit and confirmed, and output monitoring is bounded. The UI never falls
+back to TLS: if the policy is disabled, the browser key is revoked, the
+encrypted catalog verification fails or the connection drops, commands are
+unavailable until the owner reconnects an encrypted session.
 
 ## Browser enrollment and desktop
 

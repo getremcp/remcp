@@ -12,7 +12,7 @@ import {ISOLATED_FILE_READ_MODE,FILE_READ_TOOLS,validFileReadGrant,assertFileRea
 const unavailable=()=>Error('encrypted_file_scope_unavailable');
 const absent=()=>({mcp:null,runtimeDown:true});
 const keyOf=peer=>JSON.stringify([peer.fingerprint,peer.publicKey,peer.fileGrantId,peer.fileRoot,peer.fileRootIdentity,[...peer.tools].sort()]);
-const eligible=peer=>peer?.mode===ISOLATED_FILE_READ_MODE&&validFileReadGrant(peer)&&/^[a-f0-9]{64}$/.test(peer.fingerprint||'')&&typeof peer.publicKey==='string';
+const eligible=peer=>peer?.mode===ISOLATED_FILE_READ_MODE&&validFileReadGrant(peer)&&/^[a-f0-9]{64}$/.test(peer.fingerprint||'')&&typeof peer.publicKey==='string'&&['linux','darwin'].includes(process.platform);
 const expectedNames=[...FILE_READ_TOOLS,'get_runtime_info'].sort().join(',');
 
 async function launch({entry,peer,signal,onClose}){

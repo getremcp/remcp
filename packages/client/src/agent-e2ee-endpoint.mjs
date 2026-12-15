@@ -4,6 +4,7 @@ import { E2EE_PROTOCOL, E2EE_MESSAGE_LIMIT, E2EE_CHUNK_BYTES, E2EE_PACKET_LIMIT,
   createE2eeReplayGuard } from './agent-e2ee-crypto.mjs';
 import {checkEnrollmentIntent,validEnrollmentCode,ENROLL_TTL_MS} from './e2ee-enrollment-code.mjs';
 import {ISOLATED_FILE_READ_MODE,isFileReadMode,validFileReadGrant,fileReadToolAllowed,assertFileReadRuntime,assertFileReadArguments,assertFileReadRoot,WINDOWS_FILE_READ_MODE,WINDOWS_FILE_READ_TOOLS,validWindowsFileReadGrant,assertWindowsFileReadArguments} from './e2ee-file-read-policy.mjs';
+import {TERMINAL_E2EE_TOOLS,isTerminalTool,exactTerminalTools} from './e2ee-terminal-scope.mjs';
 
 const encode=new TextEncoder(), decode=new TextDecoder('utf-8',{fatal:true});
 const deny=()=>{throw new Error('e2ee_request_rejected');};
@@ -36,6 +37,11 @@ const validDesktopScope=value=>value===undefined||Boolean(value&&typeof value===
   typeof value.input==='boolean'&&typeof value.clipboard==='boolean');
 const desktopInputAllowed=peer=>peer.desktopScope?.input!==false;
 const desktopClipboardAllowed=peer=>desktopInputAllowed(peer)&&peer.desktopScope?.clipboard!==false;
+// Encrypted terminal tools are permitted only by a distinct owner-local grant
+// whose allowlist is exactly the fixed terminal toolset. Desktop and files
+// grants can never reach these tools, even when a catalog advertises them.
+const terminalGrant=peer=>peer.mode==='control'&&exactTerminalTools(peer.tools)&&
+  peer.desktopScope===undefined;
 // readOnlyHint comes from the mutable runtime catalog, not an authority.
 // A read grant allows only specifically reviewed basic-status capabilities.
 // Never infer new read powers from a forged annotation or overbroad OS grant.
@@ -109,10 +115,12 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   // read-only peer needs a separately approved, local per-tool allowlist too.
   const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
     (peer.mode===WINDOWS_FILE_READ_MODE||!WINDOWS_FILE_READ_TOOLS.includes(tool.name))&&(isFileReadMode(peer.mode)?fileReadToolAllowed(tool,peer):peer.mode===WINDOWS_FILE_READ_MODE?validWindowsFileReadGrant(peer)&&WINDOWS_FILE_READ_TOOLS.includes(tool.name)&&tool.annotations?.readOnlyHint===true:peer.mode==='control'
-      ?(!peer.tools||peer.tools.includes(tool.name))&&
-        (tool.name!=='desktop_webrtc_control'||desktopInputAllowed(peer))
+      ?(isTerminalTool(tool.name)?terminalGrant(peer)&&peer.tools.includes(tool.name):
+        terminalGrant(peer)?false:
+        (!peer.tools||peer.tools.includes(tool.name))&&
+        (tool.name!=='desktop_webrtc_control'||desktopInputAllowed(peer)))
       :(Array.isArray(peer.tools)&&peer.tools.includes(tool.name)&&
-        READ_SAFE_E2EE_TOOLS.has(tool.name)&&
+        READ_SAFE_E2EE_TOOLS.has(tool.name)&&!isTerminalTool(tool.name)&&
         tool.annotations?.readOnlyHint===true))));
   async function dispatch(request,peer,signal,assertPeer,started,fileRuntime) {
     const {mcp,runtimeDown,callTimeoutMs=110000}=runtimeFor(peer);

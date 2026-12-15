@@ -1,8 +1,12 @@
 {
-  "version": "0.2.307",
-  "title": "Faster Windows encrypted authorization checks.",
+  "version": "0.2.308",
+  "title": "Cross-platform automatic encrypted files and terminal with no TLS fallback.",
   "changes": [
-    "Windows E2EE authorization lookups now reuse authenticated metadata only while the on-disk vault ciphertext and directory identity remain unchanged. Control, read and Windows files lookups still validate the encrypted snapshot on every call, fall back to a full read when a mode changes, and preserve desktop scope and grant identifiers fail-closed.",
-    "The cabinet keeps Auto desktop sessions on the stable 720p30 Smooth profile instead of upgrading to Motion, reports receiver FPS only after a measured frame delta, shows clear Docker unavailability instead of gateway-retried errors, and grounds reviewed AI skill answers in verified maintenance inspections."
+    "Add a separate owner-local encrypted terminal policy (remcp e2ee terminal-allow|terminal-off|terminal-status). Remembered browsers reconnect without another local prompt; first approval for a new browser shows one native Allow with the fixed tool scope (get_runtime_info, start_process, read_process_output, interact_with_process, force_terminate). Revocation records a durable denial.",
+    "Move both production terminal surfaces (the Terminal tab and Control command center) to authenticated HPKE terminal sessions with a dedicated browser identity, explicit device pin, verified tool catalog and confirmed Stop. Commands, output and Stop never fall back to plaintext TLS.",
+    "Extend automatic encrypted files enrollment to macOS and Windows x64 with device-local files policies, native one-time approval, remembered browsers and revocation. Windows uses the dedicated DPAPI/NTFS provider and discovers the approved scope only inside authenticated HPKE; macOS uses the isolated read-only worker.",
+    "Add macOS support to the isolated file worker with directory/leaf identity and filesystem checks, real directory handles without /proc, canonical path handling, and restricted system roots. Keeps the five read-only file tools and rejects symlinks, hard links, writes, replaced roots and revoked grants.",
+    "Bind encrypted terminal grants to their own exact peer policy so desktop and files grants can never reach terminal tools, and recheck the local policy and revocation before every automatic or visible grant is persisted.",
+    "Update the cabinet to explain the selected platform scope honestly, keep standard files explicitly TLS, and preserve the existing consent, Stop, exact-root confinement and signaling policy boundaries."
   ]
 }

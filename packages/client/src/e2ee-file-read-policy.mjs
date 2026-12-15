@@ -12,9 +12,14 @@ const cleanName=name=>name.length>0&&name.length<=255&&name!=='.'&&name!=='..'&&
   !unsafeName.test(name)&&Buffer.byteLength(name,'utf8')<=255;
 const clean=value=>typeof value==='string'&&value.length>1&&value.length<=4096&&value.startsWith('/')&&
   Buffer.byteLength(value,'utf8')<=4096&&value.slice(1).split('/').every(cleanName);
-export function validFileReadRoot(root){
-  return process.platform==='linux'&&clean(root)&&
-    !['/proc','/sys','/dev'].some(base=>root===base||root.startsWith(base+'/'));
+const EXCLUDED_ROOTS=Object.freeze({
+  linux:['/proc','/sys','/dev'],
+  darwin:['/proc','/sys','/dev','/System','/Library','/private/etc','/private/var/db','/private/var/root'],
+});
+export function validFileReadRoot(root,platform=process.platform){
+  const excluded=EXCLUDED_ROOTS[platform];
+  return Boolean(excluded)&&clean(root)&&
+    !excluded.some(base=>root===base||root.startsWith(base+'/'));
 }
 // Bind approval to the existing directory, not a path that can later be
 // repointed. The identity remains in the device vault, never in the wire scope.
@@ -66,7 +71,8 @@ export async function assertFileReadRuntime(mcp,peer,options){
   let info;
   try{info=JSON.parse(reply.content[0].text);}catch{fail();}
   const roots=info?.policy?.allowedRoots;
-  if(info?.runtime?.platform!=='linux'||info.runtime.configError!==null||
+  const platform=info?.runtime?.platform;
+  if(!['linux','darwin'].includes(platform)||info.runtime.configError!==null||
     info.policy?.unrestricted!==false||!Array.isArray(roots)||roots.length!==1||
     roots[0]!==peer.fileRoot||info.policy.fileReadRootIdentity!==peer.fileRootIdentity)fail();
 }

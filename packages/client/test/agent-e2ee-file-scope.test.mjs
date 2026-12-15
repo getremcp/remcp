@@ -12,13 +12,13 @@ import {createE2eeDeviceClient} from '../src/agent-e2ee-client.mjs';
 const sandbox=realpathSync(mkdtempSync(join(tmpdir(),'remcp-file-scope-qa-')));
 after(()=>rmSync(sandbox,{recursive:true,force:true}));
 const root=join(sandbox,'approved');mkdirSync(root);
-const rootIdentity=process.platform==='linux'?await captureFileReadRootIdentity(root):null;
-const linux={skip:process.platform!=='linux'};
+const rootIdentity=['linux','darwin'].includes(process.platform)?await captureFileReadRootIdentity(root):null;
+const posix={skip:!['linux','darwin'].includes(process.platform)};
 const grant={mode:'files-read',fileRoot:root,fileRootIdentity:rootIdentity,fileGrantId:crypto.randomUUID(),tools:[...FILE_READ_TOOLS]};
 const reply=value=>({content:[{type:'text',text:JSON.stringify(value)}]});
 const policy={runtime:{platform:'linux',configError:null},policy:{unrestricted:false,allowedRoots:[root],fileReadRootIdentity:rootIdentity}};
 
-test('scope roots and arguments are canonical and cannot select special or sibling paths',linux,()=>{
+test('scope roots and arguments are canonical and cannot select special or sibling paths',posix,()=>{
   for(const bad of ['/','/proc','/sys/a','/dev/null','/tmp/../etc','/tmp/qa/','//tmp/qa','relative','/tmp/qa\nfoo']){
     assert.equal(validFileReadRoot(bad),false,bad);
   }
@@ -38,7 +38,7 @@ test('scope roots and arguments are canonical and cannot select special or sibli
   }
 });
 
-test('automatic file grants require the captured root identity and the exact five tools',linux,()=>{
+test('automatic file grants require the captured root identity and the exact five tools',posix,()=>{
  const valid={expectedFileRootIdentity:rootIdentity,capturedFileRootIdentity:rootIdentity,
   mode:'files-read',root,tools:[...FILE_READ_TOOLS]};
  assert.doesNotThrow(()=>assertAutoFileGrant(valid));
@@ -53,7 +53,7 @@ test('automatic file grants require the captured root identity and the exact fiv
  ])assert.throws(()=>assertAutoFileGrant({...valid,...change}),/scope_unavailable/,JSON.stringify(change));
 });
 
-test('file scope fails closed if local runtime lacks the exact approved root policy',linux,async()=>{
+test('file scope fails closed if local runtime lacks the exact approved root policy',posix,async()=>{
   for(const invalid of [{...policy,policy:{unrestricted:true,allowedRoots:[root]}},
     {...policy,policy:{unrestricted:false,allowedRoots:[]}},
     {...policy,policy:{unrestricted:false,allowedRoots:[root,'/tmp/other']}},
@@ -86,7 +86,7 @@ async function fixture(t,approved=grant){
     device:id,epoch:endpoint.identity().epoch,session:'file-session',call:'file-call',direction:'request',plaintext:JSON.stringify(body)}))[0];
   return {endpoint,client,makeClient,changeEpoch:()=>{changedEpoch=true;},packet,calls:()=>calls,replace:()=>{mcp=makeRuntime();},setPeer:next=>{peer={...peer,...next};},setPolicy:next=>{localPolicy=next;}};
 }
-test('file-only endpoint denies unrelated tools, missing grants and changed runtime roots before reading',linux,async t=>{
+test('file-only endpoint denies unrelated tools, missing grants and changed runtime roots before reading',posix,async t=>{
   const f=await fixture(t);
   assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),FILE_READ_TOOLS);
   assert.equal(JSON.stringify(f.endpoint.identity()).includes(root),false,
@@ -99,7 +99,7 @@ test('file-only endpoint denies unrelated tools, missing grants and changed runt
   await assert.rejects(f.client.callTool({name:'read_file',arguments:{path:root+'/note'}}),/scope_unavailable/);
   assert.equal(f.calls(),0);
 });
-test('a replaced runtime or changed root grant cannot release cached file response chunks',linux,async t=>{
+test('a replaced runtime or changed root grant cannot release cached file response chunks',posix,async t=>{
   for(const mutate of [f=>f.replace(),f=>f.setPeer({fileRoot:'/tmp/new-root'})]){
     const f=await fixture(t);
     const first=await f.endpoint.handle(await f.packet({method:'tools/call',params:{name:'read_file',arguments:{path:root+'/note'}}}));
@@ -109,7 +109,7 @@ test('a replaced runtime or changed root grant cannot release cached file respon
   }
 });
 
-test('required file scope authenticates the exact root, denies changed mode and refuses a new epoch',linux,async t=>{
+test('required file scope authenticates the exact root, denies changed mode and refuses a new epoch',posix,async t=>{
   const f=await fixture(t),client=f.makeClient(root);
   const catalog=await client.listTools();
   assert.deepEqual(catalog.filesScope,{mode:'files-read',root,tools:[...FILE_READ_TOOLS]},
@@ -126,7 +126,7 @@ test('required file scope authenticates the exact root, denies changed mode and 
   assert.equal(f.calls(),1);
 });
 
-test('a verified file client cannot read across runtime replacement even with unchanged agent epoch',linux,async t=>{
+test('a verified file client cannot read across runtime replacement even with unchanged agent epoch',posix,async t=>{
   const f=await fixture(t),client=f.makeClient(root);
   await assert.rejects(client.callTool({name:'read_file',arguments:{path:root+'/note'}}),/file_session_unverified/);
   await client.listTools();
@@ -141,7 +141,7 @@ test('a verified file client cannot read across runtime replacement even with un
   assert.equal(f.calls(),2);
 });
 
-test('owner-approved directory identity denies symlink aliases and same-path replacement',linux,async t=>{
+test('owner-approved directory identity denies symlink aliases and same-path replacement',posix,async t=>{
   const directory=join(sandbox,'replaceable'),moved=join(sandbox,'moved'),alias=join(sandbox,'alias');
   await mkdir(directory);await symlink(directory,alias);
   await assert.rejects(captureFileReadRootIdentity(alias),/scope_unavailable/);
@@ -157,7 +157,7 @@ test('owner-approved directory identity denies symlink aliases and same-path rep
   assert.equal(f.calls(),1);
 });
 
-test('renewed local grant invalidates the previously authenticated file session',linux,async t=>{
+test('renewed local grant invalidates the previously authenticated file session',posix,async t=>{
   const f=await fixture(t),old=f.makeClient(root);
   await old.listTools();
   f.setPeer({fileGrantId:crypto.randomUUID()});

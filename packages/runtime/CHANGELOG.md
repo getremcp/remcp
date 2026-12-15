@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.308 — 2026-12-15
+
+- Support the isolated read-only encrypted file worker on macOS alongside Linux, with canonical directory open/identity checks, real directory handles without `/proc` traversal, restricted system roots and the same five read-only file tools.
+- Keep portable macOS runtime directory traversal working through canonical system aliases such as `/var -> /private/var` while refusing leaf symlinks and verifying directory inode identity.
+
 ## 0.2.307 — 2026-12-15
 
 - Version alignment with ReMCP 0.2.307. The Windows encrypted authorization optimization is in the client package; the runtime source behavior is unchanged.

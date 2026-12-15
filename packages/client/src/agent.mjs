@@ -342,7 +342,10 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
     // remote configuration or from a peer record. A valid local grant is required.
     if(e2eeProfile&&prepareWindowsFileAccess&&process.platform==='win32'&&process.arch==='x64'){
       const provider=await prepareWindowsFileAccess(options,e2eeProfile);
-      if(provider){
+      if(provider?.dynamic===true){
+        if(stopping)throw new Error('Agent stopped during startup');
+        windowsFileAccess=provider;
+      }else if(provider){
         try{if(stopping)throw new Error('Agent stopped during startup');windowsFileAccess=bindWindowsFileAccess(options,e2eeProfile,provider);}
         catch(error){provider.close?.();throw error;}
       }

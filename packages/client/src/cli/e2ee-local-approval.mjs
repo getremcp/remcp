@@ -10,6 +10,7 @@ import {manageE2eePeer} from './e2ee-identity.mjs';
 import {validEnrollmentCode} from '../e2ee-enrollment-code.mjs';
 import {filesPolicyDecision,requireFilesPolicy} from './e2ee-files-policy.mjs';
 import {requireDesktopPolicy,desktopToolsForScope} from './e2ee-desktop-policy.mjs';
+import {requireTerminalPolicy,terminalPolicyDecision,TERMINAL_E2EE_TOOLS} from './e2ee-terminal-policy.mjs';
 import {FILE_READ_TOOLS} from '../e2ee-file-read-policy.mjs';
 
 const socketName='e2ee-enroll.sock',LIMIT=2048,WINDOW_MS=8000,PROBE_MS=500;
@@ -33,7 +34,7 @@ function socketIsLive(filename){
 function socketPath(directory){
   if(process.platform==='win32')throw unavailable();
   const dest=path.resolve(directory);
-  if(!path.isAbsolute(dest)||dest.length>180)throw unavailable();
+  if(!path.isAbsolute(dest)||dest.length>(process.platform==='darwin'?100:180))throw unavailable();
   return path.join(dest,socketName);
 }
 async function ownerDirectory(directory){
@@ -93,7 +94,7 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
             if(intent.permission==='files'){
               // The local files policy is the sole authority for root, mode
               // and tools. A browser/relay-supplied value is never consulted.
-              if(process.platform!=='linux')throw unavailable();
+              if(!['linux','darwin'].includes(process.platform))throw unavailable();
               const decision=await filesPolicyDecision(intent.fingerprint,{directory});
               if(decision.denied===true)throw unavailable();
               const policy=await requireFilesPolicy({directory});
@@ -103,6 +104,18 @@ export async function startLocalE2eeApprovalServer({endpoint,config,directory=co
                 label:'Browser files (local approval)',
               },{directory,expectedDeviceKey:intent.devicePublicKey,
                 expectedFileRootIdentity:policy.rootIdentity,...approval});
+            }
+            if(intent.permission==='terminal'){
+              // The device-local terminal policy is the sole authority for the
+              // fixed encrypted terminal tool scope.
+              const policy=await requireTerminalPolicy({directory});
+              if((await terminalPolicyDecision(intent.fingerprint,{directory})).denied===true)throw unavailable();
+              return grant(config,'trust',{
+                fingerprint:intent.fingerprint,'public-key':intent.publicKey,
+                mode:'control',tools:TERMINAL_E2EE_TOOLS.join(','),
+                label:'Browser terminal (local approval)',
+              },{directory,expectedDeviceKey:intent.devicePublicKey,
+                requireTerminalPolicyScope:true,...approval});
             }
             if(intent.permission==='desktop'){
               // The device-local desktop policy is the sole authority for the

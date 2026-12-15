@@ -13,6 +13,10 @@ import {
   revokeFilesBrowser,setFilesPolicy,
 } from './e2ee-files-policy.mjs';
 import {
+  TERMINAL_E2EE_TOOLS,TERMINAL_POLICY_FILE,disableTerminalPolicy,readTerminalPolicy,
+  revokeTerminalBrowser,setTerminalPolicy,
+} from './e2ee-terminal-policy.mjs';
+import {
   DESKTOP_POLICY_FILE,desktopScopeLabel,desktopToolsForScope,
   disableDesktopPolicy,readDesktopPolicy,revokeDesktopBrowser,setDesktopPolicy,
 } from './e2ee-desktop-policy.mjs';
@@ -31,6 +35,61 @@ async function typedConfirmation(question,expected,{interactive=Boolean(process.
   }finally{reader?.close();}
 }
 async function manageFilesPolicy(action,flags){
+  if(process.platform==='win32'){
+    const {WINDOWS_FILES_POLICY_FILE,disableWindowsFilesPolicy,readWindowsFilesPolicy,setWindowsFilesPolicy}=await import('./windows-file-read/files-policy.mjs');
+    const {WINDOWS_FILE_MODE,WINDOWS_FILE_TOOLS,rootValid}=await import('./windows-file-read/contract.mjs');
+    if(action==='files-status'){
+      let policy=null,error=null,identityAvailable=false,vault=null;
+      try{policy=readWindowsFilesPolicy();}catch{error='policy_unavailable';}
+      try{identityAvailable=Boolean(await loadDeviceE2eeProfile(await loadConfig()));}
+      catch(cause){
+        identityAvailable=false;
+        vault=/^E2EE OS vault unavailable or locked;/.test(String(cause?.message||''))?'locked':'unavailable';
+      }
+      const auto=readAutoApprove();
+      console.log(JSON.stringify({
+        configured:policy?.configured===true,enabled:policy?.enabled===true,root:policy?.root??null,
+        mode:policy?.mode??WINDOWS_FILE_MODE,tools:policy?.tools??[...WINDOWS_FILE_TOOLS],
+        allowedBrowsers:policy?.allowedBrowsers.length??0,rememberBrowser:policy?.rememberBrowser===true,
+        deniedBrowsers:auto.denied.length,identityAvailable,...(vault?{vault}:{}),
+        automatedAvailable:identityAvailable,policyFile:WINDOWS_FILES_POLICY_FILE,...(error?{error}:{}),
+      },null,2));
+      return;
+    }
+    if(action==='files-allow'){
+      const root=flags.root;
+      if(typeof root!=='string'||!rootValid(root))
+        throw new Error('Provide one canonical absolute non-root Windows --root; symlinks and relative paths are refused');
+      if(flags.mode!==undefined&&flags.mode!==WINDOWS_FILE_MODE)
+        throw new Error('--mode must be windows-files-read on Windows');
+      let existing=null;
+      try{existing=readWindowsFilesPolicy();}catch{/* Explicit files-allow repairs a malformed policy. */}
+      const rememberBrowser=flags['remember-browser']===true;
+      const sameScope=existing?.configured===true&&existing.root===root;
+      const allowedBrowsers=rememberBrowser&&sameScope?existing.allowedBrowsers:[];
+      console.log('Windows files policy scope:');
+      console.log('  root: '+root);
+      console.log('  mode: '+WINDOWS_FILE_MODE);
+      console.log('  read-only tools: '+WINDOWS_FILE_TOOLS.join(', '));
+      console.log('  remembered browsers: '+allowedBrowsers.length);
+      console.log('  remember newly approved browsers: '+(rememberBrowser?'yes':'no'));
+      console.log('The dedicated NTFS provider grants read-only access for up to 24 hours after each local approval.');
+      await typedConfirmation('Type APPROVE to save this local files policy: ','APPROVE');
+      const policy=await setWindowsFilesPolicy({root,allowedBrowsers,rememberBrowser});
+      console.log(JSON.stringify({enabled:true,root:policy.root,mode:policy.mode,tools:policy.tools,
+        rememberBrowser:policy.rememberBrowser,allowedBrowsers:policy.allowedBrowsers.length,
+        next:'First approval for each browser still requires ONE local Allow dialog unless auto-approve is enabled. Existing vault grants are not changed.'},null,2));
+      return;
+    }
+    if(action==='files-off'){
+      await typedConfirmation('Type DISABLE to disable new encrypted files approvals (existing grants remain): ','DISABLE');
+      const result=disableWindowsFilesPolicy();
+      console.log(JSON.stringify({...result,
+        next:'Existing Windows file grants were NOT deleted. Revoke them locally with remcp e2ee windows-files-revoke.'},null,2));
+      return;
+    }
+    throw new Error('Unknown files policy action');
+  }
   if(action==='files-status'){
     let policy=null,error=null,identityAvailable=false,vault=null;
     try{policy=await readFilesPolicy();}catch{error='policy_unavailable';}
@@ -51,25 +110,25 @@ async function manageFilesPolicy(action,flags){
       deniedBrowsers:auto.denied.length,
       identityAvailable,
       ...(vault?{vault}:{}),
-      automatedAvailable:process.platform==='linux'&&identityAvailable,
+      automatedAvailable:['linux','darwin'].includes(process.platform)&&identityAvailable,
       policyFile:FILES_POLICY_FILE,
       ...(error?{error}:{}),
     },null,2));
     return;
   }
   if(action==='files-allow'){
-    if(process.platform!=='linux')throw new Error('Automatic encrypted files approval is supported on Linux only');
+    if(!['linux','darwin'].includes(process.platform))throw new Error('Automatic encrypted files approval is supported on Linux and macOS only');
     const root=flags.root;
     if(typeof root!=='string'||!validFileReadRoot(root))
-      throw new Error('Provide one canonical absolute non-root Linux --root; symlinks and relative paths are refused');
+      throw new Error('Provide one canonical absolute non-root --root; symlinks and relative paths are refused');
     const mode=flags.mode===undefined?DEFAULT_FILES_POLICY_MODE:String(flags.mode);
-    if(mode!==FILE_READ_MODE&&mode!==ISOLATED_FILE_READ_MODE)
-      throw new Error('--mode must be files-read-isolated (default) or files-read');
+    if(mode!==FILE_READ_MODE&&mode!==ISOLATED_FILE_READ_MODE||process.platform==='darwin'&&mode!==ISOLATED_FILE_READ_MODE)
+      throw new Error(process.platform==='darwin'?'--mode must be files-read-isolated on macOS':'--mode must be files-read-isolated (default) or files-read');
     // Capture before printing so the displayed root is the actual approved
     // directory, not a path that can be repointed after confirmation.
     let rootIdentity;
     try{rootIdentity=await captureFileReadRootIdentity(root);}
-    catch{throw new Error('The --root must be an existing canonical Linux directory without symlinks');}
+    catch{throw new Error('The --root must be an existing canonical directory without symlinks');}
     let existing=null;
     try{existing=await readFilesPolicy();}catch{/* Explicit files-allow repairs a malformed policy. */}
     const sameScope=existing?.configured===true&&existing.root===root&&existing.mode===mode;
@@ -159,6 +218,47 @@ async function manageDesktopPolicy(action,flags){
 }
 
 
+async function manageTerminalPolicy(action,flags){
+  if(action==='terminal-status'){
+    let policy=null,error=null;
+    try{policy=readTerminalPolicy();}catch{error='policy_unavailable';}
+    const auto=readAutoApprove();
+    console.log(JSON.stringify({
+      configured:policy?.configured===true,enabled:policy?.enabled===true,
+      tools:policy?.tools??[...TERMINAL_E2EE_TOOLS],
+      allowedBrowsers:policy?.allowedBrowsers.length??0,
+      rememberBrowser:policy?.rememberBrowser===true,deniedBrowsers:auto.denied.length,
+      policyFile:TERMINAL_POLICY_FILE,...(error?{error}:{}),
+    },null,2));
+    return;
+  }
+  if(action==='terminal-allow'){
+    const rememberBrowser=flags['remember-browser']===true;
+    let existing=null;
+    try{existing=readTerminalPolicy();}catch{/* Explicit terminal-allow repairs a malformed policy. */}
+    const allowedBrowsers=rememberBrowser&&existing?.configured===true?existing.allowedBrowsers:[];
+    console.log('Encrypted terminal policy scope:');
+    console.log('  tools: '+TERMINAL_E2EE_TOOLS.join(', '));
+    console.log('  remembered browsers: '+allowedBrowsers.length);
+    console.log('  remember newly approved browsers: '+(rememberBrowser?'yes':'no'));
+    console.log('A browser approved under this policy can run commands as the local user of this computer. There is no OS sandbox or interactive PTY; Stop remains available.');
+    await typedConfirmation('Type APPROVE to enable encrypted terminal access: ','APPROVE');
+    const policy=setTerminalPolicy({allowedBrowsers,rememberBrowser});
+    console.log(JSON.stringify({enabled:true,tools:policy.tools,rememberBrowser:policy.rememberBrowser,
+      allowedBrowsers:policy.allowedBrowsers.length,
+      next:'First approval for each browser still requires ONE local Allow dialog unless auto-approve is enabled. Existing vault grants are not changed.'},null,2));
+    return;
+  }
+  if(action==='terminal-off'){
+    await typedConfirmation('Type DISABLE to disable new encrypted terminal approvals (existing grants remain): ','DISABLE');
+    const result=disableTerminalPolicy();
+    console.log(JSON.stringify({...result,
+      next:'Existing OS-vault terminal grants were NOT deleted. Revoke each browser with remcp e2ee revoke --fingerprint <fingerprint>.'},null,2));
+    return;
+  }
+  throw new Error('Unknown terminal policy action');
+}
+
 export function persistedE2eeRequired(config) {
   const value = config?.requireE2ee;
   if (value !== undefined && value !== true && value !== false)
@@ -244,6 +344,10 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     await manageDesktopPolicy(mode,flags);
     return;
   }
+  if (['terminal-allow','terminal-off','terminal-status'].includes(mode)) {
+    await manageTerminalPolicy(mode,flags);
+    return;
+  }
   if (['windows-files-trust','windows-files-revoke'].includes(mode)) {
     const {manageWindowsFileConsent}=await import('./windows-file-read/local-command.mjs');
     const result=await manageWindowsFileConsent(config,mode,flags);
@@ -298,8 +402,30 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
         try{denyAutoApprove(flags.fingerprint);}catch{}
         desktopBrowser={removed:false,denied:true,policyInvalid:true};
       }
+      let terminalBrowser;
+      try{terminalBrowser=revokeTerminalBrowser(flags.fingerprint);}
+      catch{
+        try{denyAutoApprove(flags.fingerprint);}catch{}
+        terminalBrowser={removed:false,denied:true,policyInvalid:true};
+      }
+      let windowsFiles=null,windowsGrantRevoked=false;
+      if(process.platform==='win32'){
+        try{
+          const {revokeWindowsFilesBrowser}=await import('./windows-file-read/files-policy.mjs');
+          windowsFiles=revokeWindowsFilesBrowser(flags.fingerprint);
+        }catch{
+          try{denyAutoApprove(flags.fingerprint);}catch{}
+          windowsFiles={removed:false,denied:true,policyInvalid:true};
+        }
+        try{
+          const {localWindowsFileStorage}=await import('./windows-file-read/local-storage.mjs');
+          const storage=await localWindowsFileStorage(config,{create:true});
+          try{await storage.revokeAll();windowsGrantRevoked=true;}finally{try{storage.close?.();}catch{}}
+        }catch{}
+      }
       const result=await manageE2eePeer(config, mode, flags);
-      console.log(JSON.stringify({...result,filesBrowser,desktopBrowser}, null, 2));
+      console.log(JSON.stringify({...result,filesBrowser,desktopBrowser,terminalBrowser,
+        ...(windowsFiles?{windowsFiles,windowsGrantRevoked}:{})}, null, 2));
       restartPersistentServiceIfInstalled(config,{deferLinux:true,deferWindows:true});
       return;
     }
@@ -328,7 +454,7 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     return;
   }
   if (!['require', 'on', 'off'].includes(mode))
-    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|windows-files-trust|windows-files-revoke]');
+    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|terminal-allow|terminal-off|terminal-status|windows-files-trust|windows-files-revoke]');
   const required = mode !== 'off';
   const restarted = setE2eeRequirement(config, required);
   if (required) {

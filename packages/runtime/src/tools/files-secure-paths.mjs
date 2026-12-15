@@ -7,6 +7,7 @@ import { access, chmod, chown, copyFile, cp, lstat, mkdir, mkdtemp, open, readFi
 import { pipeline } from 'node:stream/promises';
 import { liveConfig, runtimeConfig } from '../config.mjs';
 import {assertIsolatedBinding} from './isolated-file-binding.mjs';
+import {openMacDirectory} from './files-macos-paths.mjs';
 import { documentKind, readDocxText, readPdfText } from '../documents.mjs';
 import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
@@ -14,8 +15,6 @@ import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.
 import { applyHunks, parseUnifiedDiff } from '../patch.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
-
-
 
 export const MAX_INLINE_FILE_BYTES = 20 * 1024 * 1024;
 // An image travels base64-encoded, which costs a third more bytes. The agent's stdio transport holds
@@ -53,6 +52,7 @@ export const WRITE_TRUNCATE_NOFOLLOW = constants.O_WRONLY | constants.O_CREAT | 
 export const DIRECTORY_READ_NOFOLLOW = constants.O_RDONLY | (constants.O_DIRECTORY || 0) | NOFOLLOW | NONBLOCK;
 
 export async function openDirectoryFromFilesystemRoot(absolute) {
+  if (process.platform === 'darwin') return openMacDirectory(absolute, { flags: DIRECTORY_READ_NOFOLLOW | NONBLOCK });
   const root = path.parse(absolute).root;
   const parts = absolute.slice(root.length).split(path.sep).filter(Boolean);
   const directories = [];
@@ -114,6 +114,7 @@ export async function assertIsolatedDescriptor(absolute,handle,expected){
 }
 
 export async function cloneDirectory(directory) {
+  if (process.platform === 'darwin') return openMacDirectory(directory.anchor, { flags: DIRECTORY_READ_NOFOLLOW | NONBLOCK });
   const handle = await open(`${directory.anchor}/.`, DIRECTORY_READ_NOFOLLOW);
   return {
     handle,
@@ -211,6 +212,7 @@ export async function openDescriptorDirectoryPath(absolute, create) {
 }
 
 export async function openDirectoryPath(absolute, { create = false, allowOutside = false } = {}) {
+  if (process.platform === 'darwin') return openMacDirectory(absolute, { create, flags: DIRECTORY_READ_NOFOLLOW | NONBLOCK });
   const descriptorBound = process.platform === 'linux' && Boolean(constants.O_NOFOLLOW) && Boolean(constants.O_DIRECTORY);
   if (!descriptorBound) {
     if (create) await mkdir(absolute, { recursive:true, mode:0o700 });

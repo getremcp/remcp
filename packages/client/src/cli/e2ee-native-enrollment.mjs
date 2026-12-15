@@ -16,6 +16,11 @@ import {
   desktopPolicyDecision,setDesktopPolicy,DESKTOP_FULL_SCOPE,
 } from './e2ee-desktop-policy.mjs';
 import {FILE_READ_TOOLS,isFileReadMode,validFileReadRoot} from '../e2ee-file-read-policy.mjs';
+import {WINDOWS_FILE_MODE,WINDOWS_FILE_TOOLS,rootValid as windowsRootValid} from './windows-file-read/contract.mjs';
+import {requireWindowsFilesPolicy,windowsFilesPolicyDecision,rememberWindowsFilesBrowser} from './windows-file-read/files-policy.mjs';
+import {
+  TERMINAL_E2EE_TOOLS,requireTerminalPolicy,terminalPolicyDecision,rememberTerminalBrowser,
+} from './e2ee-terminal-policy.mjs';
 
 export const DESKTOP_E2EE_TOOLS=desktopToolsForScope(DESKTOP_FULL_SCOPE);
 
@@ -95,15 +100,33 @@ export async function nativeFilesEnrollmentDialog({fingerprint,root,mode,tools=F
   isRootValid=validFileReadRoot,
   canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
 }={}){
-  // Linux only for this pilot. No fallback to another OS dialog or TLS.
-  if(platform!=='linux'||!/^[a-f0-9]{64}$/.test(fingerprint)||!isRootValid(root)||
-      !isFileReadMode(mode)||!Array.isArray(tools)||tools.length!==FILE_READ_TOOLS.length||
-      new Set(tools).size!==tools.length||!FILE_READ_TOOLS.every(name=>tools.includes(name)))return false;
+  // Confined read-only file scopes for supported platforms. No fallback to
+  // another OS dialog or TLS.
+  const windows=platform==='win32';
+  const expectedTools=windows?WINDOWS_FILE_TOOLS:FILE_READ_TOOLS;
+  const rootOk=windows?windowsRootValid(root):isRootValid(root);
+  const modeOk=windows?mode===WINDOWS_FILE_MODE:isFileReadMode(mode);
+  if(!['linux','darwin','win32'].includes(platform)||!/^[a-f0-9]{64}$/.test(fingerprint)||!rootOk||
+      !modeOk||!Array.isArray(tools)||tools.length!==expectedTools.length||
+      new Set(tools).size!==tools.length||!expectedTools.every(name=>tools.includes(name)))return false;
   const message='Allow this browser to read files on this computer?\n\nBrowser key (SHA-256):\n'+
     fingerprint+'\n\n'+(label?'Browser: '+label+'\n\n':'')+'Device-selected root:\n'+root+
-    '\n\nMode: '+mode+'\nRead-only tools:\n'+FILE_READ_TOOLS.join(', ')+
+    '\n\nMode: '+mode+'\nRead-only tools:\n'+expectedTools.join(', ')+
     '\n\nThe paired device chose this root, mode and tool scope. The browser and ReMCP relay cannot change it. This grants no writes, terminal, or TLS fallback.\nAllow only if you started this request.';
   return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel:'Allow files',canExecute});
+}
+
+// Encrypted terminal is a separate explicit device-local policy. The browser
+// still sees one visible Allow for a new browser key; remembered keys reuse it.
+export async function nativeTerminalEnrollmentDialog({fingerprint,label},
+{platform=process.platform,environment=process.env,signal,spawnChild=spawn,
+ canExecute=async binary=>{try{await access(binary,constants.X_OK);return true;}catch{return false;}},
+}={}){
+ if(!/^[a-f0-9]{64}$/.test(fingerprint))return false;
+ const message='Allow this browser to use the encrypted terminal on this computer?\n\nBrowser key (SHA-256):\n'+
+  fingerprint+'\n\n'+(label?'Browser: '+label+'\n\n':'')+'Device-selected tools:\n'+TERMINAL_E2EE_TOOLS.join(', ')+
+  '\n\nThis permits starting commands and reading or stopping their output as the local user of this computer. It grants no OS sandbox, interactive PTY, file API or write API beyond what those commands can do themselves. Stop and the paired-device policy remain enforced.\nAllow only if you started this request.';
+ return nativePrompt(message,{platform,environment,signal,spawnChild,allowLabel:'Allow terminal',canExecute});
 }
 
 // Desktop control never uses a typed code when the owner enabled a device-local
@@ -127,10 +150,14 @@ export async function nativeDesktopEnrollmentDialog({fingerprint,scope,label},
 
 export function startNativeE2eeEnrollment({endpoint,config,directory,
   confirm=nativeEnrollmentDialog,filesConfirm=nativeFilesEnrollmentDialog,
-  desktopConfirm=nativeDesktopEnrollmentDialog,
+  desktopConfirm=nativeDesktopEnrollmentDialog,terminalConfirm=nativeTerminalEnrollmentDialog,
   grant=manageE2eePeer,autoApprove=autoApproveDecision,platform=process.platform,
   filesPolicy=requireFilesPolicy,filesDecision=filesPolicyDecision,
   rememberFiles=rememberFilesBrowser,
+  windowsPolicy=requireWindowsFilesPolicy,windowsDecision=windowsFilesPolicyDecision,
+  rememberWindowsFiles=rememberWindowsFilesBrowser,windowsStorage,
+  terminalPolicy=requireTerminalPolicy,terminalDecision=terminalPolicyDecision,
+  rememberTerminal=rememberTerminalBrowser,
   desktopPolicy=readDesktopPolicy,desktopDecision=desktopPolicyDecision,
   rememberDesktop=rememberDesktopBrowser,writeDesktopPolicy=setDesktopPolicy}={}){
   let active=null,activeCode=null,closed=false;
@@ -143,10 +170,97 @@ export function startNativeE2eeEnrollment({endpoint,config,directory,
     const controller=new AbortController();active=controller;activeCode=code;
     const timer=setTimeout(()=>controller.abort(),Math.max(1,intent.createdAt+ENROLL_TTL_MS-Date.now()));
     try{
+      if(intent.permission==='terminal'){
+        // The device-local terminal policy is the sole authority for the tool
+        // scope. It never shares a grant with desktop, files or AI clients.
+        let policy;
+        try{policy=await terminalPolicy({directory});}catch{return;}
+        if(!policy?.configured||!policy.enabled)return;
+        let decision;
+        try{decision=await terminalDecision(intent.fingerprint,{directory});}catch{return;}
+        if(!decision||decision.enabled===false||decision.denied===true||
+            decision.reason==='policy_unavailable'||decision.reason==='disabled'||
+            decision.reason==='invalid_fingerprint'||decision.reason==='denied')return;
+        const persist=(selected,{automatic=false,remembered=false}={})=>endpoint.approveEnrollment(code,async(request,approval)=>{
+          if(automatic){
+            let latest,verdict;
+            try{latest=await terminalPolicy({directory});verdict=await terminalDecision(intent.fingerprint,{directory});}
+            catch{return;}
+            if(!latest?.enabled||latest.tools.join(',')!==TERMINAL_E2EE_TOOLS.join(',')||
+                verdict?.denied===true||(remembered&&verdict?.allowed!==true))return;
+            selected=latest;
+          }
+          return grant(config,'trust',{
+            fingerprint:request.fingerprint,'public-key':request.publicKey,
+            mode:'control',tools:TERMINAL_E2EE_TOOLS.join(','),
+            label:'Browser terminal (local policy)',
+          },{directory,expectedDeviceKey:request.devicePublicKey,
+            ...(remembered?{requireTerminalPolicyAutoApproval:true}:{requireTerminalPolicyScope:true}),
+            ...approval});
+        });
+        if(decision.allowed===true&&policy.rememberBrowser){
+          await persist(policy,{automatic:true,remembered:true});
+          return;
+        }
+        const auto=autoApprove(intent.fingerprint);
+        if(auto===true||auto?.enabled===true){
+          await persist(policy,{automatic:true});
+          return;
+        }
+        if(!await terminalConfirm({fingerprint:intent.fingerprint,label:'Terminal browser'},
+          {signal:controller.signal,platform})||controller.signal.aborted||closed)return;
+        let current;
+        try{current=await terminalPolicy({directory});}catch{return;}
+        if(!current?.enabled||current.tools.join(',')!==TERMINAL_E2EE_TOOLS.join(','))return;
+        await persist(current);
+        if(current.rememberBrowser){try{await rememberTerminal(intent.fingerprint,{directory});}catch{}}
+        return;
+      }
+      if(intent.permission==='files'&&platform==='win32'){
+        // Windows uses the dedicated NTFS provider and its own device-local
+        // Windows files policy. The browser still gets one visible local Allow
+        // for an unknown key; remembered keys require no further dialog.
+        let policy;
+        try{policy=await windowsPolicy({directory});}catch{return;}
+        if(!policy?.configured||!policy.enabled)return;
+        let decision;
+        try{decision=await windowsDecision(intent.fingerprint,{directory});}catch{return;}
+        if(!decision||decision.enabled===false||decision.denied===true||
+            decision.reason==='policy_unavailable'||decision.reason==='disabled'||
+            decision.reason==='invalid_fingerprint'||decision.reason==='denied')return;
+        const persist=async(selected,automatic=false)=>{
+          if(automatic){
+            let latest,verdict;
+            try{latest=await windowsPolicy({directory});verdict=await windowsDecision(intent.fingerprint,{directory});}
+            catch{return;}
+            if(!latest?.enabled||verdict?.allowed!==true||latest.root!==selected.root||latest.rootIdentity!==selected.rootIdentity)return;
+          }
+          await endpoint.approveEnrollment(code,async(request,approval)=>{
+            const storage=windowsStorage?await windowsStorage(config,{create:true})
+              :await (await import('./windows-file-read/local-storage.mjs')).localWindowsFileStorage(config,{create:true});
+            try{
+              await storage.approve({root:selected.root,clientPublicKey:request.publicKey,
+                clientFingerprint:request.fingerprint,signal:approval.signal});
+            }finally{try{storage.close?.();}catch{}}
+          });
+        };
+        if(decision.allowed===true&&policy.rememberBrowser){
+          await persist(policy,true);
+          return;
+        }
+        if(!await filesConfirm({fingerprint:intent.fingerprint,root:policy.root,mode:policy.mode,
+          tools:policy.tools,label:'Files workspace browser'},{signal:controller.signal,platform})||controller.signal.aborted||closed)return;
+        let current;
+        try{current=await windowsPolicy({directory});}catch{return;}
+        if(!current?.enabled||current.root!==policy.root||current.mode!==WINDOWS_FILE_MODE||
+            current.rootIdentity!==policy.rootIdentity)return;
+        await persist(current);
+        if(current.rememberBrowser){try{await rememberWindowsFiles(intent.fingerprint,{directory});}catch{}}
+        return;
+      }
       if(intent.permission==='files'){
-        // Unknown files approvals are not allowed on macOS/Windows. The
-        // dedicated Linux policy is the only source of a files scope.
-        if(platform!=='linux')return;
+        // The device-local files policy is the only source of a files scope.
+        if(!['linux','darwin'].includes(platform))return;
         let policy;
         try{policy=await filesPolicy({directory});}catch{return;}
         if(!policy?.configured||!policy.enabled)return;

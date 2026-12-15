@@ -143,10 +143,21 @@ test('files dialog shows the device-selected scope and never asks for a typed co
  assert.equal(await nativeFilesEnrollmentDialog(options,{...dialog,spawnChild:kde.spawnChild,
   environment:{},canExecute:async p=>p==='/usr/bin/kdialog'}),true);
  assert.ok(kde.calls[0].args.includes('--yesno'));
- const mac=fakeSpawn();
+ const mac=fakeSpawn({stdout:'approved'});
  assert.equal(await nativeFilesEnrollmentDialog(options,{platform:'darwin',signal:undefined,
-  isRootValid:()=>true,spawnChild:mac.spawnChild}),false);
- assert.equal(mac.calls.length,0,'macOS files automation is unsupported, not silently approved');
+  isRootValid:()=>true,spawnChild:mac.spawnChild}),true);
+ assert.equal(mac.calls.length,1);
+ assert.equal(mac.calls[0].binary,'/usr/bin/osascript');
+ assert.equal(mac.calls[0].args[3],'Allow files');
+ assert.ok(mac.calls[0].args[2].includes('Allow this browser to read files'));
+ assert.ok(mac.calls[0].args[2].includes(root));
+ const windows=fakeSpawn({stdout:'approved'});
+ assert.equal(await nativeFilesEnrollmentDialog({fingerprint,root:'C:\\QA\\approved',mode:'windows-files-read',tools:['windows_file_list','windows_file_read'],label:'Files workspace'},{platform:'win32',signal:undefined,spawnChild:windows.spawnChild}),true);
+ assert.equal(windows.calls.length,1);
+ const windowsMessage=Buffer.from(windows.calls[0].input,'base64').toString('utf8');
+ assert.match(windowsMessage,/Allow this browser to read files/);
+ assert.match(windowsMessage,/windows-files-read/);
+ assert.doesNotMatch(windowsMessage,/[0-9A-F]{4}(?:-[0-9A-F]{4}){3}/);
  for(const invalid of [{...options,fingerprint:'bad'},{...options,root:'/proc/fs'},
   {...options,mode:'files-read-all'},{...options,tools:['read_file']}]){
   const mock=fakeSpawn();

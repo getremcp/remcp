@@ -17,8 +17,11 @@ import { text } from '../util.mjs';
 // merely the configured spelling. A stale anchor must never bless a new grant.
 async function fileReadRootIdentity(){
   const [root]=runtimeConfig.allowedRoots;
-  if(process.platform!=='linux'||runtimeConfig.unrestricted||runtimeConfig.allowedRoots.length!==1||
-    !root||root==='/'||['/proc','/sys','/dev'].some(base=>root===base||root.startsWith(base+'/')))return null;
+  const excluded=process.platform==='linux'?['/proc','/sys','/dev']
+    :process.platform==='darwin'?['/proc','/sys','/dev','/System','/Library','/private/etc','/private/var/db','/private/var/root']
+    :null;
+  if(!excluded||runtimeConfig.unrestricted||runtimeConfig.allowedRoots.length!==1||
+    !root||root==='/'||excluded.some(base=>root===base||root.startsWith(base+'/')))return null;
   try{
     if(await realpath(root)!==root)return null;
     const directory=await secureAllowedRoot(root);

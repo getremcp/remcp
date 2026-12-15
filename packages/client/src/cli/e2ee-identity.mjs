@@ -5,7 +5,9 @@ import {withE2eeVaultMutation} from './e2ee-vault-lock.mjs';
 import {configDir} from './env.mjs';
 import {requireFilesPolicy,filesPolicyDecision} from './e2ee-files-policy.mjs';
 import {requireDesktopPolicy,desktopPolicyDecision,desktopToolsForScope} from './e2ee-desktop-policy.mjs';
+import {requireTerminalPolicy,terminalPolicyDecision,TERMINAL_E2EE_TOOLS} from './e2ee-terminal-policy.mjs';
 import {isFileReadMode,FILE_READ_TOOLS,validFileReadRoot,captureFileReadRootIdentity,assertAutoFileGrant,validWindowsFileReadGrant,WINDOWS_FILE_READ_MODE} from '../e2ee-file-read-policy.mjs';
+import {exactTerminalTools} from '../e2ee-terminal-scope.mjs';
 
 export function e2eePairingBinding(config){
   if(!config?.deviceId||typeof config.deviceToken!=='string'||!config.deviceToken||!config.serverUrl)
@@ -88,6 +90,7 @@ export function parseE2eePeerTools(mode,raw) {
 export async function manageE2eePeer(config,action,flags,{directory=configDir,expectedDeviceKey,
   expectedFileRootIdentity,requireFilesAutoApproval=false,desktopScope,
   requireDesktopPolicyAutoApproval=false,requireDesktopPolicyScope=false,
+  requireTerminalPolicyAutoApproval=false,requireTerminalPolicyScope=false,
   signal,assertActive,beginCommit,
   vault=createE2eeVault({directory})}={}) {
   if(!['trust','peers','revoke'].includes(action))throw new Error('Unknown E2EE peer action');
@@ -183,6 +186,22 @@ export async function manageE2eePeer(config,action,flags,{directory=configDir,ex
         if(decision?.denied===true)throw new Error('desktop_policy_auto_approval_revoked');
         if(requireDesktopPolicyAutoApproval&&decision?.allowed!==true)
           throw new Error('desktop_policy_auto_approval_revoked');
+      }
+      if(requireTerminalPolicyAutoApproval||requireTerminalPolicyScope){
+        // Re-read the device-local terminal policy under the vault mutation.
+        // A concurrent terminal-off, tool scope change or revoke must not
+        // inherit an earlier dialog or recreate a denied browser.
+        if(mode!=='control'||desktopScope!==undefined||!exactTerminalTools(tools))
+          throw new Error('terminal_policy_scope_changed');
+        let policy;
+        try{policy=await requireTerminalPolicy({directory});}
+        catch{throw new Error('terminal_policy_unavailable');}
+        if(!exactTerminalTools(policy.tools)||policy.tools.join(',')!==TERMINAL_E2EE_TOOLS.join(','))
+          throw new Error('terminal_policy_scope_changed');
+        const decision=await terminalPolicyDecision(fingerprint,{directory});
+        if(decision?.denied===true)throw new Error('terminal_policy_auto_approval_revoked');
+        if(requireTerminalPolicyAutoApproval&&decision?.allowed!==true)
+          throw new Error('terminal_policy_auto_approval_revoked');
       }
       const peer={fingerprint,publicKey,mode,peerGrantId:randomUUID(),...(tools?{tools}:{}),
         ...(desktopScope?{desktopScope}:{}),...fileScope,
