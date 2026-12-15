@@ -247,7 +247,7 @@ export function bindWindowsFileAccess(config,profile,provider){
       return current;
     }catch(error){close();throw error;}
   };
-  return Object.freeze({close,getPeer,access:Object.freeze({
+  return Object.freeze({peer:provider.peer,close,getPeer,access:Object.freeze({
     getRuntimeState:peer=>{if(closed||fields(peer)!==pinned)deny();return provider.access.getRuntimeState(peer);},
     assertCurrent:async(peer,mcp)=>{try{await check(peer);if(await provider.access.assertCurrent(peer,mcp)!==true)deny();await check(peer);return true;}catch(error){close();throw error;}}
   })});

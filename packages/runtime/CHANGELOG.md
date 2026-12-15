@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.309 — 2026-12-15
+
+- Version alignment with ReMCP 0.2.309. The Windows lazy files-provider binding and cabinet scope-label fixes are in the client package; runtime source behavior is unchanged.
+
 ## 0.2.308 — 2026-12-15
 
 - Support the isolated read-only encrypted file worker on macOS alongside Linux, with canonical directory open/identity checks, real directory handles without `/proc` traversal, restricted system roots and the same five read-only file tools.

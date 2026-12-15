@@ -1,12 +1,9 @@
 {
-  "version": "0.2.308",
-  "title": "Cross-platform automatic encrypted files and terminal with no TLS fallback.",
+  "version": "0.2.309",
+  "title": "Windows encrypted files reconnect reliably and show the exact scope.",
   "changes": [
-    "Add a separate owner-local encrypted terminal policy (remcp e2ee terminal-allow|terminal-off|terminal-status). Remembered browsers reconnect without another local prompt; first approval for a new browser shows one native Allow with the fixed tool scope (get_runtime_info, start_process, read_process_output, interact_with_process, force_terminate). Revocation records a durable denial.",
-    "Move both production terminal surfaces (the Terminal tab and Control command center) to authenticated HPKE terminal sessions with a dedicated browser identity, explicit device pin, verified tool catalog and confirmed Stop. Commands, output and Stop never fall back to plaintext TLS.",
-    "Extend automatic encrypted files enrollment to macOS and Windows x64 with device-local files policies, native one-time approval, remembered browsers and revocation. Windows uses the dedicated DPAPI/NTFS provider and discovers the approved scope only inside authenticated HPKE; macOS uses the isolated read-only worker.",
-    "Add macOS support to the isolated file worker with directory/leaf identity and filesystem checks, real directory handles without /proc, canonical path handling, and restricted system roots. Keeps the five read-only file tools and rejects symlinks, hard links, writes, replaced roots and revoked grants.",
-    "Bind encrypted terminal grants to their own exact peer policy so desktop and files grants can never reach terminal tools, and recheck the local policy and revocation before every automatic or visible grant is persisted.",
-    "Update the cabinet to explain the selected platform scope honestly, keep standard files explicitly TLS, and preserve the existing consent, Stop, exact-root confinement and signaling policy boundaries."
+    "Expose the pinned Windows file peer from the bound E2EE provider so the lazily opened DPAPI/NTFS provider reports its confined runtime after agent startup. Remembered Windows browsers now reconnect and list/read encrypted files without repeating local consent.",
+    "Show the verified Windows scope mode (windows-files-read) and the exact Windows read-only tools in the cabinet encrypted files panel.",
+    "Preserve local approval, exact-root confinement, Stop, authenticated HPKE transport and the existing signaling boundaries."
   ]
 }
