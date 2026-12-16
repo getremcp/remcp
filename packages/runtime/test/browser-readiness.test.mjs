@@ -94,3 +94,10 @@ test('connected CDP still returns existing page targets with stable typed array 
     assert.equal(result.structuredContent.data[0].title,'Blank tab');
   });
 });
+
+test('malformed CDP discovery is not reported as a successful empty browser',async()=>{
+ await withBrowserFixture(async()=>{
+  globalThis.fetch=async()=>new Response('{"pages":[]}',{status:200});
+  await assert.rejects(browserTabs({endpoint:'http://127.0.0.1:19374'}),/Invalid CDP tab discovery response/);
+ });
+});

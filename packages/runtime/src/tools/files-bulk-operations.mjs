@@ -10,19 +10,22 @@ import { documentKind, readDocxText, readPdfText } from '../documents.mjs';
 import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
 import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
-import { applyHunks, parseUnifiedDiff } from '../patch.mjs';
+import { applyHunks, parseUnifiedDiff, patchTarget, validHunkCounts } from '../patch.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
-import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
+import { annotateResultFailures } from '../error-classes.mjs';
+import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled, truncate, ToolError } from '../util.mjs';
 
 
 import { READ_NOFOLLOW, ensureDirectoryPath, openDirectoryPath, openRegularFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
 import { collectTree, confineAll, getPathInfo, readTextFile } from './files-read-traversal.mjs';
 import { assertWritableSize } from './files-write-edit.mjs';
+import { encodeEditedText, encodedTextSize, writeEditedSnapshot } from './text-edit-snapshot.mjs';
 import { copyTreeContents } from './files-archive-safety.mjs';
 
 export async function readFilesTool(args, extra = {}) {
   // Glob-first bulk read: one call fills the model's context with every file that matters
   // instead of one round trip per path.
+  const deadline = performance.now() + 10_000;
   const root = await resolveSafePath(args.path || '.');
   const pattern = typeof args.pattern === 'string' && args.pattern.trim() ? args.pattern.trim() : '**/*';
   const maxFiles = clampInteger(args.max_files, 100, 1, 500);
@@ -39,34 +42,56 @@ export async function readFilesTool(args, extra = {}) {
     ? { files: [root], denied: [] }
     : await collectTree(root, {
       maxFiles: maxFiles + 1,
+      maxEntries: 20_000, deadline,
       skip: includeIgnored ? ['.remcp-trash*'] : ['node_modules', '.git', '.remcp-trash*'],
       signal: extra.signal,
       acceptPath: matches,
     });
   const candidates = await confineAll(walk.files);
+  throwIfCancelled(extra.signal);
   const matched = candidates.filter(matches);
   const files = matched.slice(0, maxFiles);
-  if (!files.length) return text(`No files matched ${pattern} under ${displayPath(root)}.`);
+  const scanNote = walk.scanLimited ? 'scan incomplete; narrow the pattern or path' : '';
+  if (!files.length) return text(scanNote ? `No matches found before the scan budget under ${displayPath(root)}; ${scanNote}.` : `No files matched ${pattern} under ${displayPath(root)}.`);
   const sections = [];
+  const headerBase = `${matched.length} file(s) matched ${pattern} under ${displayPath(root)}`;
+  const budget = Math.max(1, liveConfig('maxOutputBytes') - Buffer.byteLength(JSON.stringify(headerBase)) - 256);
+  let used = 0;
   let skipped = 0;
-  for (const file of files.slice(0, maxFiles)) {
+  let limited = '';
+  for (const file of files) {
     throwIfCancelled(extra.signal);
+    if (performance.now() >= deadline) { limited = 'time budget reached'; break; }
+    let section;
     try {
-      const { content, encoding } = await readTextFile(file);
+      const { content, encoding } = await readTextFile(file, { signal: extra.signal });
+      throwIfCancelled(extra.signal);
       const lines = splitLines(content);
       const slice = lines.slice(0, maxLinesPerFile);
       const suffix = lines.length > maxLinesPerFile ? `\n… ${lines.length - maxLinesPerFile} more lines (use read_file with offset)` : '';
-      sections.push(`===== ${displayPath(file)} (${lines.length} lines${encoding === 'utf8' ? '' : `, ${encoding}`}) =====\n${slice.join('\n')}${suffix}`);
+      section = `===== ${displayPath(file)} (${lines.length} lines${encoding === 'utf8' ? '' : `, ${encoding}`}) =====\n${slice.join('\n')}${suffix}`;
     } catch (error) {
+      throwIfCancelled(extra.signal);
       skipped += 1;
-      sections.push(`===== ${displayPath(file)} =====\n(skipped: ${describeFilesystemFailure(error, { path: error?.path })})`);
+      section = `===== ${displayPath(file)} =====\n(skipped: ${describeFilesystemFailure(error, { path: error?.path })})`;
     }
+    const cost = Buffer.byteLength(JSON.stringify(section)) + 4;
+    if (used + cost > budget) {
+      if (!sections.length) sections.push(truncate(section, budget));
+      limited = 'output budget reached';
+      break;
+    }
+    sections.push(section);
+    used += cost;
   }
+  throwIfCancelled(extra.signal);
   const notes = [];
-  if (matched.length > files.length) notes.push(`showing the first ${files.length}`);
+  if (matched.length > files.length || limited) notes.push(`showing ${sections.length} of ${matched.length} discovered`);
   if (skipped) notes.push(`${skipped} unreadable`);
   if (walk.denied.length) notes.push(`${walk.denied.length} unreadable director${walk.denied.length === 1 ? 'y' : 'ies'} skipped`);
-  const header = `${matched.length} file(s) matched ${pattern} under ${displayPath(root)}${notes.length ? ` (${notes.join(', ')})` : ''}`;
+  if (scanNote) notes.push(scanNote);
+  if (limited) notes.push(`${limited}; use read_file with offset or narrow the pattern`);
+  const header = `${headerBase}${notes.length ? ` (${notes.join(', ')})` : ''}`;
   return text(`${header}\n\n${sections.join('\n\n')}`);
 }
 
@@ -217,46 +242,76 @@ export async function movePathsTool(args, extra = {}) {
 
 // Applying a unified diff is the fastest path from "the model knows the change" to "the
 // change is on disk": no exact-block matching, no re-sending whole files.
-export async function applyPatchTool(args) {
+export async function applyPatchTool(args, extra = {}) {
+  throwIfCancelled(extra.signal);
   const patch = typeof args.patch === 'string' && args.patch.trim() ? args.patch : fail('patch must be a unified diff');
   const dryRun = args.dry_run === true;
   const forcePath = typeof args.path === 'string' && args.path.trim() ? args.path : null;
   const files = parseUnifiedDiff(patch);
   if (!files.length) fail('patch does not contain any @@ hunks');
-  const results = [];
-  let changed = 0;
-  for (const file of files) {
-    const target = forcePath || (file.newPath && file.newPath !== '/dev/null' ? file.newPath : file.oldPath);
-    if (!target || target === '/dev/null') { results.push('failed: a hunk has no target path; pass path explicitly'); continue; }
-    try {
-      const absolute = await resolveSafePath(target);
-      let original = '';
-      try { original = (await readTextFile(absolute, { allowParentAlias:false })).content; } catch (error) {
-        if (file.oldPath === '/dev/null' || /not found/i.test(error?.message || '')) original = '';
-        else throw error;
+  if (files.some(file => file.hunks.some(hunk => !validHunkCounts(hunk)))) fail('Invalid patch hunk counts; regenerate the unified diff');
+  if(forcePath&&files.length!==1)fail('A single explicit path cannot be used for multiple patched files');
+  const results=[],errors=[],plans=[],seen=new Set(),identities=new Set();
+  const targets=files.map(file=>patchTarget(file,forcePath));
+  let preparedBytes=0,changed=0;
+  // Validate all text changes before writing any file. Bound retained plans
+  // to avoid accumulating an unbounded working set from multi-file input.
+  for(const [index,file] of files.entries()){
+    throwIfCancelled(extra.signal);
+    const target=targets[index];
+    try{
+      if(!target||target==='/dev/null')fail('patch target path is required');
+      const absolute=await resolveSafePath(target);
+      const key=process.platform==='win32'?absolute.toLowerCase():absolute;
+      if(seen.has(key))fail('Duplicate patch target; combine its hunks into one file section');
+      seen.add(key);
+      const creating=file.oldPath==='/dev/null';
+      let original='',encoding='utf8',info=null;
+      if(creating){
+        try{await lstat(absolute);fail('New-file patch target already exists');}
+        catch(error){if(error?.code!=='ENOENT')throw error;}
+      }else{
+        const read=await readTextFile(absolute,{allowParentAlias:false,signal:extra.signal});
+        ({content:original,encoding,info}=read);
+        const identity=info.ino?info.dev+':'+info.ino:null;
+        if(identity&&identities.has(identity))fail('Duplicate patch target; combine its hunks into one file section');
+        if(identity)identities.add(identity);
       }
-      const { updated, applied, failed } = applyHunks(original, file.hunks);
-      // Never persist a partially applied file, even if one hunk did match.
-      // An MCP success response here would let an agent continue with broken code.
-      if (failed.length) {
-        results.push(`failed ${displayPath(absolute)}: ${failed.length}/${file.hunks.length} hunk(s) did not match; no changes written`);
-        continue;
-      }
-      const stats = diffStats(original, updated);
-      if (!dryRun) {
-        assertWritableSize(updated);
-        await writeResolvedFile(absolute, updated);
-      }
-      changed += 1;
-      const fuzzy = applied.filter(entry => entry.fuzz > 0).length;
-      results.push(`${dryRun ? 'would patch' : 'patched'} ${displayPath(absolute)} · ${applied.length}/${file.hunks.length} hunk(s), +${stats.added}/-${stats.removed} lines${fuzzy ? `, ${fuzzy} with fuzz` : ''}${failed.length ? `, ${failed.length} hunk(s) did not match` : ''}`);
-      if (dryRun) results.push(unifiedDiff(original, updated, { oldLabel: displayPath(absolute), newLabel: 'after' }));
-    } catch (error) {
-      results.push(`failed ${target}: ${describeFilesystemFailure(error, { path: error?.path })}`);
+      const {updated,applied,failed}=applyHunks(original,file.hunks);
+      if(failed.length)fail('patch context was not found');
+      const bytes=encodedTextSize(updated,encoding);
+      assertWritableSize(bytes);
+      preparedBytes+=bytes+Buffer.byteLength(original,'utf8');
+      if(preparedBytes>64*1024*1024)fail('Patch preparation limit exceeded; split the patch into smaller batches');
+      const stats=diffStats(original,updated),fuzzy=applied.filter(entry=>entry.fuzz>0).length;
+      const detail=displayPath(absolute)+' · '+applied.length+'/'+file.hunks.length+' hunk(s), +'+stats.added+'/-'+stats.removed+' lines'+(fuzzy?', '+fuzzy+' with fuzz':'');
+      plans.push({absolute,info,creating,buffer:dryRun?null:encodeEditedText(updated,encoding),detail,
+        preview:dryRun?unifiedDiff(original,updated,{oldLabel:displayPath(absolute),newLabel:'after'}):null});
+    }catch(error){
+      throwIfCancelled(extra.signal);
+      errors.push(error);results.push('failed '+(target||'?')+': '+describeFilesystemFailure(error,{path:error?.path}));
+      break;
     }
   }
-  const failedCount = results.filter(line => line.startsWith('failed')).length;
-  return text([`${changed}/${files.length} file(s) ${dryRun ? 'would be patched' : 'patched'}`, ...results].join('\n'), failedCount > 0);
+  if(errors.length){
+    return annotateResultFailures(text(['0/'+files.length+' file(s) '+(dryRun?'would be patched':'patched'),...results,'Preflight failed; no changes written'].join('\n'),true),errors,'apply_patch');
+  }
+  for(const plan of plans){
+    try{
+      throwIfCancelled(extra.signal);
+      if(!dryRun){
+        if(plan.creating)await writeResolvedFile(plan.absolute,plan.buffer,{exclusive:true});
+        else await writeEditedSnapshot(plan.absolute,plan.buffer,plan.info,extra.signal);
+      }
+      changed++;
+      results.push((dryRun?'would patch ':'patched ')+plan.detail);
+      if(dryRun)results.push(plan.preview);
+    }catch(error){
+      errors.push(error);results.push('failed '+displayPath(plan.absolute)+': '+describeFilesystemFailure(error,{path:error?.path}));
+      results.push('Stopped; earlier completed writes are not rolled back.');break;
+    }
+  }
+  return annotateResultFailures(text([changed+'/'+files.length+' file(s) '+(dryRun?'would be patched':'patched'),...results].join('\n'),errors.length>0),errors,'apply_patch');
 }
 
 export async function setLinuxPermissions(target, mode, uid, gid, recursive, displayTarget, failures) {

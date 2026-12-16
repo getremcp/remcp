@@ -1,5 +1,5 @@
 import { snapshotDelta } from './browser-snapshot-diff.mjs';
-import { requireSuccessfulBrowserNavigation } from './browser-navigation-result.mjs';
+import { navigateBrowserPage } from './browser-navigation-result.mjs';
 import process from 'node:process';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,12 +39,17 @@ export async function browserTabs(args = {}) {
 }
 
 export async function waitForHistoryReady(session, expectedUrl, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  do {
-    const state = await evaluate(session, '({url:location.href,ready:document.readyState})').catch(() => null);
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+    const state = await evaluate(session, '({url:location.href,ready:document.readyState})', true, Math.min(500,remaining)).catch(error => {
+      if (session.closed || /CDP websocket (?:closed|is not open)/.test(error?.message || '')) throw error;
+      return null;
+    });
     if (state?.ready === 'complete' && (!expectedUrl || state.url === expectedUrl)) return true;
-    await new Promise(resolve => setTimeout(resolve, 75));
-  } while (Date.now() < deadline);
+    const delay = Math.min(75, deadline - performance.now());
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+  }
   return false;
 }
 
@@ -77,7 +82,7 @@ export async function browserNavigate(args = {}) {
     await session.send('Page.enable');
     const timeoutMs = clamp(args.timeout_ms, 15_000, 500, 120_000);
     const loadWait = new AbortController();
-    const loaded = args.wait === false || ['back','forward'].includes(action)
+    const loaded = args.wait === false || action !== 'reload'
       ? null
       : session.waitFor('Page.loadEventFired', timeoutMs, loadWait.signal).catch(() => null);
     try {
@@ -85,15 +90,11 @@ export async function browserNavigate(args = {}) {
       let errorText = null;
       let historyUrl = null;
       if (action === 'url') {
-        const result = await session.send('Page.navigate', { url });
-        requireSuccessfulBrowserNavigation(result);
-        // Same-document navigation (fragment or pushState) has no loaderId
-        // and does not emit Page.loadEventFired.
-        if (!result.loaderId) loadWait.abort();
+        const result = await navigateBrowserPage(session,url,{wait:args.wait,timeoutMs});
         frameId = result.frameId || null;
         errorText = result.errorText || null;
       } else if (action === 'reload') {
-        await session.send('Page.reload', { ignoreCache: Boolean(args.ignore_cache) });
+        await session.send('Page.reload', { ignoreCache: Boolean(args.ignore_cache) }, '', timeoutMs);
       } else {
         const history = await session.send('Page.getNavigationHistory');
         const current = Number(history.currentIndex || 0);

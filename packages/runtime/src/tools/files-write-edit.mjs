@@ -19,9 +19,11 @@ import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, 
 import { MAX_BINARY_CHUNK_BYTES, MAX_INLINE_FILE_BYTES, READWRITE_NOFOLLOW, READ_NOFOLLOW, assertSnapshotEof, assertIsolatedContentFile, assertIsolatedDescriptor, ensureDirectoryPath, openReadRegularFile, openRegularFile, overwriteOpenFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
 import { collectTree, confineAll, getPathInfo, readTextFile } from './files-read-traversal.mjs';
 import { copyTreeContents } from './files-archive-safety.mjs';
+import { encodeEditedText, encodedTextSize, writeEditedSnapshot } from './text-edit-snapshot.mjs';
+import { lineMatchStarts, normalizeMatchLine } from '../line-match.mjs';
 
 export function assertWritableSize(content) {
-  const bytes = Buffer.byteLength(content, 'utf8');
+  const bytes = typeof content==='number'?content:Buffer.byteLength(content, 'utf8');
   if (bytes > runtimeConfig.maxWriteBytes) {
     countEvent('writeDenials');
     recordEvent('write_denied', { reason: 'size_limit' });
@@ -168,26 +170,18 @@ export async function writeBinaryTool(args) {
 }
 
 export function normalizeForFuzzy(value) {
-  return splitLines(value).map(line => line.replace(/[ \t]+/g, ' ').trim());
+  return splitLines(value).map(normalizeMatchLine);
 }
 
 // Whitespace-tolerant fallback: models frequently re-indent an exact block they just
 // read. Every candidate window is compared with collapsed whitespace, and the edit is
 // applied only when the number of candidate windows matches expected_replacements.
 export function fuzzyMatchStarts(lines, target) {
-  const normalized = lines.map(line => line.replace(/[ \t]+/g, ' ').trim());
-  const starts = [];
-  for (let start = 0; start + target.length <= normalized.length; start += 1) {
-    let equal = true;
-    for (let index = 0; index < target.length; index += 1) {
-      if (normalized[start + index] !== target[index]) { equal = false; break; }
-    }
-    if (equal) starts.push(start);
-  }
-  return starts;
+  return lineMatchStarts(lines,target,{normalize:normalizeMatchLine});
 }
 
-export async function editBlockTool(args) {
+export async function editBlockTool(args, extra = {}) {
+  throwIfCancelled(extra.signal);
   const absolute = await resolveSafePath(args.file_path, 'file_path');
   const oldString = typeof args.old_string === 'string' ? args.old_string : fail('old_string must be a string');
   const newString = typeof args.new_string === 'string' ? args.new_string : fail('new_string must be a string');
@@ -196,8 +190,15 @@ export async function editBlockTool(args) {
   const allowFuzzy = args.allow_fuzzy !== false;
   const dryRun = args.dry_run === true;
   const expected = Number.isInteger(Number(args.expected_replacements)) ? Math.max(1, Math.trunc(Number(args.expected_replacements))) : 1;
-  const { content, eol } = await readTextFile(absolute, { allowParentAlias:false });
-  const occurrences = content.split(oldString).length - 1;
+  const { content, eol, info, encoding } = await readTextFile(absolute, { allowParentAlias:false,signal:extra.signal });
+  const forFileEol=value=>value.replace(/\r?\n/g,eol);
+  let needle=oldString,parts=content.split(needle);
+  if(parts.length===1){const alternate=forFileEol(oldString);if(alternate!==needle){needle=alternate;parts=content.split(needle);}}
+  const occurrences=parts.length-1, replacementText=forFileEol(newString);
+  const save=async updated=>{
+    assertWritableSize(encodedTextSize(updated,encoding));
+    if(!dryRun)await writeEditedSnapshot(absolute,encodeEditedText(updated,encoding),info,extra.signal);
+  };
 
   const present = (updated, how) => {
     const stats = diffStats(content, updated);
@@ -207,9 +208,10 @@ export async function editBlockTool(args) {
   };
 
   if (occurrences === expected) {
-    const updated = content.split(oldString).join(newString);
-    assertWritableSize(updated);
-    if (!dryRun) await writeResolvedFile(absolute, updated);
+    const size=encodedTextSize(content,encoding)+occurrences*(encodedTextSize(replacementText,encoding)-encodedTextSize(needle,encoding));
+    assertWritableSize(size);
+    const updated=parts.join(replacementText);
+    await save(updated);
     return text(present(updated, `Replaced ${occurrences} occurrence(s)`));
   }
   if (occurrences > 0) {
@@ -224,14 +226,32 @@ export async function editBlockTool(args) {
       ? `old_string matched ${starts.length} block(s) after whitespace normalization, expected ${expected}. Add more surrounding context.`
       : 'old_string was not found in the file, even after whitespace normalization');
   }
+  if(starts.some((start,i)=>i>0&&start<starts[i-1]+target.length))
+    fail('Overlapping fuzzy matches; add more surrounding context');
   const replacement = splitLines(newString);
   const endsWithNewline = /\n$/.test(content);
-  for (const start of [...starts].reverse()) lines.splice(start, target.length, ...replacement);
+  const chunks=[];let cursor=0;
+  const bom=encodedTextSize('',encoding);
+  const bytes=value=>encodedTextSize(value,encoding)-bom;
+  let size=bom+lines.reduce((sum,line)=>sum+bytes(line),0);
+  const replacementBytes=replacement.reduce((sum,line)=>sum+bytes(line),0);
+  for(const start of starts){
+    for(let i=start;i<start+target.length;i++)size-=bytes(lines[i]);
+    size+=replacementBytes;
+  }
+  const lineCount=lines.length+starts.length*(replacement.length-target.length);
+  size+=Math.max(0,lineCount-1+(endsWithNewline&&lineCount?1:0))*bytes(eol);
+  assertWritableSize(size);
+  for(const start of starts){
+    for(;cursor<start;cursor++)chunks.push(lines[cursor]);
+    for(const line of replacement)chunks.push(line);
+    cursor=start+target.length;
+  }
+  for(;cursor<lines.length;cursor++)chunks.push(lines[cursor]);
   // Rebuild with the file's own line ending: hard-coding \n silently rewrote every CRLF
   // file to LF and turned a one-line change into a whole-file diff on Windows.
-  const updated = `${lines.join(eol)}${endsWithNewline && lines.length ? eol : ''}`;
-  assertWritableSize(updated);
-  if (!dryRun) await writeResolvedFile(absolute, updated);
+  const updated = chunks.join(eol)+(endsWithNewline&&chunks.length?eol:'');
+  await save(updated);
   return text(present(updated, `Replaced ${starts.length} occurrence(s) using whitespace-tolerant matching (line endings kept as ${eol === '\r\n' ? 'CRLF' : 'LF'})`));
 }
 

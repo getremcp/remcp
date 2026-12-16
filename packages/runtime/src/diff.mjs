@@ -43,9 +43,15 @@ function lcsOperations(a, b) {
   return operations;
 }
 
+// Distinguish an unterminated final line from an identical terminated one.
+function taggedLines(value){
+  const lines=splitLines(value);
+  return lines.map((line,index)=>(index===lines.length-1&&!/[\r\n]$/.test(value)?'0':'1')+line);
+}
+
 export function diffStats(oldText, newText) {
-  const before = splitLines(oldText);
-  const after = splitLines(newText);
+  const before = taggedLines(oldText);
+  const after = taggedLines(newText);
   const prefix = commonPrefix(before, after);
   const suffix = commonSuffix(before, after, prefix);
   const middleBefore = before.slice(prefix, before.length - suffix);
@@ -61,9 +67,9 @@ export function diffStats(oldText, newText) {
 }
 
 export function unifiedDiff(oldText, newText, { oldLabel = 'before', newLabel = 'after', context = CONTEXT } = {}) {
-  const before = splitLines(oldText);
-  const after = splitLines(newText);
-  if (before.join('\n') === after.join('\n')) return '';
+  const before = taggedLines(oldText);
+  const after = taggedLines(newText);
+  if (before.length === after.length && before.every((line,index)=>line===after[index])) return '';
 
   const prefix = commonPrefix(before, after);
   const suffix = commonSuffix(before, after, prefix);
@@ -74,13 +80,17 @@ export function unifiedDiff(oldText, newText, { oldLabel = 'before', newLabel = 
     ? [...middleBefore.map(line => ({ type: 'delete', line })), ...middleAfter.map(line => ({ type: 'insert', line }))]
     : lcsOperations(middleBefore, middleAfter);
 
+  const leading = Math.min(prefix, context), trailing = Math.min(suffix, context);
   const rows = [];
-  for (let index = 0; index < Math.min(prefix, context); index += 1) rows.push({ type: 'equal', line: before[prefix - Math.min(prefix, context) + index] });
-  rows.push(...operations);
-  for (let index = 0; index < Math.min(suffix, context); index += 1) rows.push({ type: 'equal', line: before[before.length - suffix + index] });
-
-  const header = `--- ${oldLabel}\n+++ ${newLabel}`;
-  const body = rows.map(row => `${row.type === 'insert' ? '+' : row.type === 'delete' ? '-' : ' '}${row.line}`);
-  if (truncated) body.unshift('… diff truncated to the changed region (file is very large) …');
-  return [header, `@@ -${prefix + 1},${middleBefore.length} +${prefix + 1},${middleAfter.length} @@`, ...body].join('\n');
+  for (let index = prefix-leading; index < prefix; index++) rows.push({type:'equal',line:before[index]});
+  for (const row of operations) rows.push(row);
+  for (let index = 0; index < trailing; index++) rows.push({type:'equal',line:before[before.length-suffix+index]});
+  const oldCount=middleBefore.length+leading+trailing, newCount=middleAfter.length+leading+trailing;
+  const start=prefix-leading;
+  const body=[];
+  for(const row of rows){
+    body.push((row.type==='insert'?'+':row.type==='delete'?'-':' ')+row.line.slice(1));
+    if(row.line[0]==='0')body.push('\\ No newline at end of file');
+  }
+  return ['--- '+oldLabel,'+++ '+newLabel,'@@ -'+(start+(oldCount?1:0))+','+oldCount+' +'+(start+(newCount?1:0))+','+newCount+' @@',...body].join('\n')+'\n';
 }

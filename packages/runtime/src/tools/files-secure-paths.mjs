@@ -394,11 +394,11 @@ export async function openWritableParent(absolute, options = {}) {
   return { anchor: await trustedNonLinuxDirectory(absolute, { create:true }), close:async() => {} };
 }
 
-export async function writeResolvedFile(absolute, content, { append = false } = {}) {
+export async function writeResolvedFile(absolute, content, { append = false, exclusive = false } = {}) {
   const parent = await openWritableParent(path.dirname(absolute));
   let handle;
   try {
-    const flags = append
+    const flags = exclusive ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW | NONBLOCK : append
       ? constants.O_WRONLY | constants.O_CREAT | (constants.O_APPEND || 0) | NOFOLLOW | NONBLOCK
       : WRITE_TRUNCATE_NOFOLLOW;
     handle = await open(path.join(parent.anchor, path.basename(absolute)), flags, 0o600);

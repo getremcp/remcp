@@ -100,3 +100,16 @@ test('read_files polls the signal per file even when the call is never cancelled
   assert.match(result.content[0].text, /3 file\(s\) matched/);
   assert.ok(signal.polls >= 3, 'the read loop must consult the signal for every file');
 });
+
+test('cancelled search cannot create a session and cancelled result polling stops promptly',async()=>{
+ const {startSearchTool,getMoreSearchResultsTool}=await import('../src/tools/search.mjs');
+ const {createSearchSession,listSearchSessions,finishSearchSession}=await import('../src/sessions.mjs');
+ const controller=new AbortController();controller.abort();
+ const before=listSearchSessions().length;
+ await assert.rejects(startSearchTool({path:root,pattern:'needle'},{signal:controller.signal}),/Cancelled by the client/);
+ assert.equal(listSearchSessions().length,before);
+ const s=createSearchSession({type:'content',pattern:'fixture',path:root});
+ const pending=new AbortController();
+ try{const reading=getMoreSearchResultsTool({sessionId:s.id,offset:0,length:100},{signal:pending.signal});pending.abort();await assert.rejects(reading,/Cancelled by the client/);assert.equal(s.waiters.length,0);assert.equal(s.status,'running');}
+ finally{finishSearchSession(s,'stopped');}
+});

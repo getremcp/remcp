@@ -68,3 +68,14 @@ test('custom URL-specific filters do not silently cache by shared hostname', asy
   assert.equal(result.length,39);
   assert.ok(!result.some(page=>page.url.endsWith('/9')));
 });
+
+test('a stalled validator has a total deadline and cannot schedule more lookups after timeout',async()=>{
+ const input=Array.from({length:24},(_,i)=>tab(i));
+ let started=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ try{
+  await assert.rejects(filterBrowserTargets(input,{validationTimeoutMs:50,validate:async()=>{started++;await gate;}}),/Browser tab validation timed out/);
+  assert.equal(started,8);
+ }finally{release();}
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(started,8);
+});

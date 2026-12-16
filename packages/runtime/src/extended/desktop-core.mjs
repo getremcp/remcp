@@ -336,11 +336,14 @@ export async function listWindows(args = {}) {
   if (!Array.isArray(windows)) return raw;
   let displays = null;
   try { displays = resultValue(await adapter.displayInventory()); } catch {}
-  if (!Array.isArray(displays)) return jsonResult(windows.map(window => ({ ...window, monitor: window.monitor ?? null })));
-  return jsonResult(windows.map(window => {
+  return jsonResult(attachWindowMonitors(windows, displays));
+}
+export function attachWindowMonitors(windows, displays) {
+  if (!Array.isArray(displays)) return windows.map(window => ({ ...window, monitor: window.monitor ?? null }));
+  return windows.map(window => {
     const monitor = bestMonitor(window, displays);
     return { ...window, monitor: monitor?.name ?? null, monitor_index: monitor?.index ?? null };
-  }));
+  });
 }
 export async function windowAction(args = {}) {
   const hasTarget = Boolean(args.id || Number.isInteger(Number(args.pid)) || args.app || args.title);
@@ -351,7 +354,7 @@ export async function windowAction(args = {}) {
   if (action === 'move_resize' && ![args.x,args.y,args.width,args.height].every(value => Number.isFinite(Number(value)))) throw new Error('window_action move_resize requires x, y, width and height');
   return withFreshUiAfterAction(() => adapter.windowAction(args));
 }
-export async function uiSnapshot(args = {}) {
+export async function uiSnapshot(args = {}, {captureNative=adapter.uiSnapshot} = {}) {
   const explicitlyScoped = args.pid != null || args.app || args.window_title || args.windowTitle;
   const activeOnly = args.active_only != null
     ? args.active_only === true
@@ -361,10 +364,13 @@ export async function uiSnapshot(args = {}) {
   const deadline = args.timeout_ms != null && Number.isFinite(Number(args.timeout_ms))
     ? Date.now() + clamp(args.timeout_ms, 30_000, 100, 120_000) : null;
   const canRetry = () => deadline === null || Date.now() + 100 < deadline;
-  const capture = () => adapter.uiSnapshot({
-    ...effective,
-    ...(deadline === null ? {} : { timeout_ms:Math.max(100, deadline - Date.now()) }),
-  });
+  const capture = async () => {
+    const result = await captureNative({...effective, ...(deadline === null ? {} : { timeout_ms:Math.max(100, deadline-Date.now()) })});
+    if (result?.isError === true) throw new Error(toolResultMessage(result));
+    const value = resultValue(result);
+    if (!Array.isArray(value) && !Array.isArray(value?.nodes)) throw new Error('Native accessibility snapshot returned an invalid result shape');
+    return result;
+  };
   const capturedEpoch = uiSnapshotCacheEpoch;
   const capturedMutationEpoch = uiSnapshotMutationEpoch;
   let raw = await capture();

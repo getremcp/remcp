@@ -20,13 +20,20 @@ import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, 
 
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, assertSnapshotEof, assertIsolatedLinkCount, assertIsolatedContentFile, assertIsolatedDescriptor, detectEol, openDirectoryPath, openEntryAtPath, openReadRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
 
-export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null, acceptPath = null } = {}) {
+export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null, acceptPath = null, maxEntries = Infinity, deadline = Infinity } = {}) {
   throwIfCancelled(signal);
   const found = [];
   const denied = [];
+  let visited = 0;
+  let scanLimited = false;
+  const scanExpired = () => {
+    if (visited >= maxEntries || performance.now() >= deadline) scanLimited = true;
+    return scanLimited;
+  };
   const skipName = name => skip.some(entry => (entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : name === entry));
   const visitDirectory = async (directory, logicalBase) => {
     throwIfCancelled(signal);
+    if (scanExpired()) return;
     let entries;
     try {
       entries = await readdir(directory.anchor, { withFileTypes: true });
@@ -37,7 +44,8 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
     }
     for (const entry of entries) {
       throwIfCancelled(signal);
-      if (found.length >= maxFiles) return;
+      if (found.length >= maxFiles || scanExpired()) return;
+      visited += 1;
       if (entry.isSymbolicLink() || skipName(entry.name)) continue;
       const childLogical = path.join(logicalBase, entry.name);
       const childAnchor = path.join(directory.anchor, entry.name);
@@ -57,8 +65,8 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
       } else if (entry.isFile() && (!acceptPath || acceptPath(childLogical))) {
         let opened;
         try {
-          opened = await openEntryAtPath(childAnchor, READ_NOFOLLOW_NONBLOCK);
-          const info = await opened.handle.stat();
+          opened = await openListEntry(directory, entry.name);
+          const info = opened.info;
           const accepted = info.isFile() && (!acceptFile || await acceptFile(childLogical, info));
           throwIfCancelled(signal);
           if (accepted) found.push(childLogical);
@@ -70,7 +78,7 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
         }
       }
       throwIfCancelled(signal);
-      if (found.length >= maxFiles) return;
+      if (found.length >= maxFiles || scanLimited) return;
     }
     throwIfCancelled(signal);
   };
@@ -99,7 +107,7 @@ export async function collectTree(root, { maxFiles = 500, skip = [], signal = nu
     if (directory) await directory.close().catch(() => {});
   }
   throwIfCancelled(signal);
-  return { files: found, denied };
+  return { files: found, denied, scanLimited };
 }
 
 // Every path a multi-file tool is about to touch passes through the same confinement check as a
@@ -264,8 +272,22 @@ export async function hashFileTool(args, extra = {}) {
   }
 }
 
-export async function openListEntry(base, name) {
-  const opened = await openEntryAtPath(path.join(base, name), READ_NOFOLLOW_NONBLOCK);
+export async function openListEntry(directory, name, { metadataOnly = false } = {}) {
+  if (!name || name === '.' || name === '..' || path.basename(name) !== name) fail('Invalid directory entry name');
+  const absolute = path.join(directory.anchor, name);
+  // Windows directory listings need attributes, not FILE_SHARE_READ access.
+  // Keep the existing stricter path for confined and content-reading operations.
+  if (metadataOnly && process.platform === 'win32' && !runtimeConfig.allowedRoots.length) {
+    const info = await lstat(absolute);
+    if (info.isSymbolicLink()) fail('Path is a symbolic link');
+    return { info, close: async () => {} };
+  }
+  // The caller already owns this live directory descriptor until enumeration
+  // finishes. O_NOFOLLOW still guards the leaf; do not reopen the parent per file.
+  const anchored = process.platform === 'linux' && Number.isInteger(directory.handle?.fd) &&
+    directory.handle.fd >= 0 && directory.anchor === `/proc/self/fd/${directory.handle.fd}`;
+  const opened = anchored ? await open(absolute, READ_NOFOLLOW_NONBLOCK).then(handle => ({ handle, close: () => handle.close() }))
+    : await openEntryAtPath(absolute, READ_NOFOLLOW_NONBLOCK);
   try {
     return { handle: opened.handle, info: await opened.handle.stat(), close: opened.close };
   } catch (error) {
@@ -279,8 +301,15 @@ function listBudget(header, signal) {
   const rows = [];
   let bytes = Buffer.byteLength(JSON.stringify(header), 'utf8');
   const reserve = Buffer.byteLength(JSON.stringify('\n' + LIST_TRUNCATED), 'utf8') - 2;
+  const deadline = performance.now() + 10_000;
+  let visited = 0;
   const state = {
     rows, signal, full:false,
+    visit() {
+      if (visited >= 20_000 || performance.now() >= deadline) { state.full = true; return false; }
+      visited += 1;
+      return true;
+    },
     add(row) {
       const cost = Buffer.byteLength(JSON.stringify('\n' + row), 'utf8') - 2;
       if (bytes + cost + reserve > liveConfig('maxOutputBytes')) {
@@ -308,7 +337,7 @@ export async function listEntry(directory, depth, maxDepth, prefix, pattern, dis
   entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   for (const entry of entries) {
     throwIfCancelled(state.signal);
-    if (state.full) break;
+    if (state.full || !state.visit()) break;
     const childDisplay = path.join(displayBase, entry.name);
     if (entry.isDirectory()) {
       state.add(`${prefix}[DIR] ${entry.name}`);
@@ -331,7 +360,7 @@ export async function listEntry(directory, depth, maxDepth, prefix, pattern, dis
       if (pattern && !pattern.test(entry.name)) continue;
       let opened;
       try {
-        opened = await openListEntry(directory.anchor, entry.name);
+        opened = await openListEntry(directory, entry.name, { metadataOnly: true });
         state.add(`${prefix}[${opened.info.isFile() ? 'FILE' : 'SPECIAL'}] ${entry.name}${opened.info.isFile() ? ` (${opened.info.size} bytes)` : ''}`);
       } catch (error) {
         throwIfCancelled(state.signal);
@@ -369,7 +398,12 @@ export async function listDirectoryTool(args, extra = {}) {
 }
 
 
-export async function openPathForInfo(absolute) {
+export async function openPathForInfo(absolute, { allowParentAlias = false } = {}) {
+  if (allowParentAlias && process.platform === 'win32' && !runtimeConfig.allowedRoots.length) {
+    const info = await lstat(absolute);
+    if (info.isSymbolicLink()) fail('Path is a symbolic link');
+    if (info.isFile() || info.isDirectory()) return { info, close: async () => {} };
+  }
   let directory;
   try {
     directory = await openDirectoryPath(absolute);
@@ -396,7 +430,7 @@ export async function openPathForInfo(absolute) {
     if (info.isSymbolicLink()) fail('Path is a symbolic link');
     if (info.isFile()) return { info, close: async () => {} };
   }
-  const opened = await openEntryAtPath(absolute, READ_NOFOLLOW_NONBLOCK);
+  const opened = await openEntryAtPath(absolute, READ_NOFOLLOW_NONBLOCK, { allowParentAlias });
   try {
     return { info: await opened.handle.stat(), handle:opened.handle, close: opened.close };
   } catch (error) {
@@ -416,7 +450,9 @@ export async function getFileInfoTool(args, extra = {}) {
   if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail("Isolated file path must match exactly");
   let opened;
   try {
-    opened = await openPathForInfo(absolute);
+    // Only explicit non-isolated metadata requests share the existing read-only
+    // parent-alias policy. Internal mutation callers and isolated reads stay strict.
+    opened = await openPathForInfo(absolute, { allowParentAlias: extra.isolatedFiles !== true });
   } catch (error) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') fail(`Path not found: ${displayPath(absolute)}`);
     throw error;
@@ -441,8 +477,9 @@ export async function getFileInfoTool(args, extra = {}) {
       permissions: `0${(info.mode & 0o777).toString(8)}`,
     };
     if (extra.isolatedFiles!==true && info.isFile() && info.size <= MAX_INLINE_FILE_BYTES) {
-      const regular = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES).catch(() => null);
-      if (regular) {
+      const regular = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, { signal: extra.signal }).catch(() => null);
+      throwIfCancelled(extra.signal);
+      if (regular && regular.info.dev === info.dev && regular.info.ino === info.ino && regular.info.size === info.size && regular.info.mtimeMs === info.mtimeMs && regular.info.ctimeMs === info.ctimeMs) {
         const decoded = decodeText(regular.buffer);
         if (decoded.encoding !== 'utf8') payload.encoding = decoded.encoding;
         if (decoded.encoding !== 'utf8' || !looksBinary(regular.buffer)) {

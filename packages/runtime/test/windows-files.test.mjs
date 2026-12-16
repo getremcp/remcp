@@ -63,7 +63,7 @@ test('native Windows: missing targets produce actionable errors without uncaught
   assert.match(body(result), /not a directory|safe directory/i);
 });
 
-test('native Windows: get_file_info works for a file with exclusive read lock', windowsOnly, async () => {
+test('native Windows: metadata and listing work for a file with exclusive read lock', windowsOnly, async () => {
   const locked = join(root, 'exclusively locked.txt');
   writeFileSync(locked, 'file metadata must stay visible');
   const quoted = locked.replace(/'/g, "''");
@@ -88,9 +88,15 @@ test('native Windows: get_file_info works for a file with exclusive read lock', 
         }
       });
     });
+    const listing = await invokeTool('list_directory', { path: root });
+    assert.equal(isError(listing), false, body(listing));
+    assert.match(body(listing), /\[FILE\] exclusively locked\.txt \(31 bytes\)/);
     const result = await invokeTool('get_file_info', { path: locked });
     assert.equal(isError(result), false, body(result));
     assert.equal(JSON.parse(body(result)).type, 'file');
+    assert.equal(JSON.parse(body(result)).lineCount, undefined);
+    const blocked = await invokeTool('read_file', { path: locked });
+    assert.equal(isError(blocked), true, body(blocked));
   } finally {
     child.kill();
   }

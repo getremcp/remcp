@@ -121,18 +121,20 @@ function outputPageBudget(warning = '') {
 // Buffered output needs only a short exit-status grace: 175ms held long-running
 // commands even after their first useful text was already ready. A 45ms window
 // lets immediate exits report their final code without delaying live feedback.
-async function waitForInitialOutput(session, timeoutMs) {
+async function waitForInitialOutput(session, timeoutMs, signal) {
   const deadline = Date.now() + timeoutMs;
   const graceUntil = Date.now() + Math.min(45, timeoutMs);
   while (!session.exited) {
+    throwIfAborted(signal);
     const now = Date.now();
     if (now >= deadline || (now >= graceUntil && hasNewOutput(session))) break;
     const wakeAt = now < graceUntil ? Math.min(deadline, graceUntil) : deadline;
-    await waitForProcessActivity(session, Math.min(100, Math.max(1, wakeAt - now)));
+    await waitForProcessActivity(session, Math.min(100, Math.max(1, wakeAt - now)), signal);
   }
 }
 
 export async function startProcessTool(args, extra = {}) {
+  throwIfAborted(extra.signal);
   const command = requireString(args.command, 'command');
   const shell = shellCommand();
   const verdict = assertAllowedCommand(command, { shell });
@@ -180,7 +182,10 @@ export async function startProcessTool(args, extra = {}) {
     releaseProcessChild(session);
   });
 
-  await waitForInitialOutput(session, timeoutMs);
+  // Once launched, retain the owned session for list_sessions recovery.
+  // Cancelling the response must not repeat or silently kill a running command.
+  await waitForInitialOutput(session, timeoutMs, extra.signal);
+  throwIfAborted(extra.signal);
   const headline = session.exited
     ? `Process ${session.pid} finished${session.exitCode === null ? '' : ` with code ${session.exitCode}`}${session.signal ? ` (${session.signal})` : ''}.`
     : `Process ${session.pid} is running.`;
@@ -204,7 +209,7 @@ export async function startProcessTool(args, extra = {}) {
 export async function readProcessOutputTool(args, extra = {}) {
   const pid = requireInteger(args.pid, 'pid');
   const session = getProcessSession(pid);
-  if (!session) fail(`No ReMCP session with pid ${pid}`);
+  if (!session) fail(`No ReMCP session with pid ${pid}; use list_sessions to refresh handles.`);
   const timeoutMs = clampInteger(args.timeout_ms, 0, 0, 120000);
   const maxLines = clampInteger(args.length, 200, 1, 5000);
   const hasOffset = args.offset !== undefined && args.offset !== null;
@@ -292,7 +297,7 @@ function waiterMatches(lines, matcher) {
 export async function waitForProcessOutputTool(args, extra = {}) {
   const pid = requireInteger(args.pid, 'pid');
   const session = getProcessSession(pid);
-  if (!session) fail(`No ReMCP session with pid ${pid}`);
+  if (!session) fail(`No ReMCP session with pid ${pid}; use list_sessions to refresh handles.`);
   const pattern = requireString(args.pattern, 'pattern');
   const matcher = compileWaiter(pattern);
   const timeoutMs = clampInteger(args.timeout_ms, 10000, 0, 120000);
@@ -343,7 +348,7 @@ export async function waitForProcessOutputTool(args, extra = {}) {
 export async function interactWithProcessTool(args, extra = {}) {
   const pid = requireInteger(args.pid, 'pid');
   const session = getProcessSession(pid);
-  if (!session) fail(`No ReMCP session with pid ${pid}`);
+  if (!session) fail(`No ReMCP session with pid ${pid}; use list_sessions to refresh handles.`);
   if (session.exited) fail(`Process ${pid} already exited`);
    const input = typeof args.input === 'string' ? args.input : fail('input must be a string');
    if (session.child && literalDataChildren.has(session.child)) assertAllowedLiteralData(input);
@@ -391,7 +396,7 @@ export async function interactWithProcessTool(args, extra = {}) {
 export async function forceTerminateTool(args) {
   const pid = requireInteger(args.pid, 'pid');
   const session = getProcessSession(pid);
-  if (!session) fail(`No ReMCP session with pid ${pid}`);
+  if (!session) fail(`No ReMCP session with pid ${pid}; use list_sessions to refresh handles.`);
   if (session.exited) {
     const status = describeSession(session);
     return terminalStructured({ ...status, terminated:false, alreadyExited:true, escalated:false }, `Process ${pid} already exited.`);

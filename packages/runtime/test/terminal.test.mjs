@@ -381,3 +381,18 @@ test('wait_for_process_output reports a timeout without failing the call', async
   assert.match(body(result), /pattern not matched/);
   await invokeTool('force_terminate', { pid });
 });
+
+test('cancelled initial wait preserves only an already launched session for recovery',async()=>{
+ const {startProcessTool,forceTerminateTool}=await import('../src/tools/terminal.mjs');
+ const {listProcessSessions}=await import('../src/sessions.mjs');
+ const command=portableCommand('sleep 4; printf "cancel-fixture\\n"',"setTimeout(()=>console.log('cancel-fixture'),4000)");
+ const before=new Set(listProcessSessions().map(s=>s.pid));
+ const pre=new AbortController();pre.abort();
+ await assert.rejects(startProcessTool({command,timeout_ms:3000},{signal:pre.signal}),/cancelled by the client/);
+ assert.equal(listProcessSessions().filter(s=>!before.has(s.pid)).length,0);
+ const controller=new AbortController();const start=performance.now();
+ const pending=startProcessTool({command,timeout_ms:3000},{signal:controller.signal});
+ controller.abort();
+ try{await assert.rejects(pending,/cancelled by the client/);assert.ok(performance.now()-start<2000);assert.equal(listProcessSessions().filter(s=>!before.has(s.pid)&&s.command===command).length,1);}
+ finally{for(const s of listProcessSessions().filter(s=>!before.has(s.pid)&&s.command===command))if(!s.exited)await forceTerminateTool({pid:s.pid});}
+});

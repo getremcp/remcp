@@ -15,7 +15,7 @@ import { desktopNodeWindowTitle, matchActiveDesktopWindow, selectActiveDesktopNo
 import { findOcrText, ocrImage } from './ocr.mjs';
 
 
-import { boundedComputerSnapshot, clipboard, cursorPosition, displayInventory, listWindows, objectRecord, resultValue, screenshotRegion, snapshotError, suggestedUiAction, toolResultMessage, uiSnapshot } from './desktop-core.mjs';
+import { attachWindowMonitors, boundedComputerSnapshot, clipboard, cursorPosition, displayInventory, listWindows, objectRecord, resultValue, screenshotRegion, snapshotError, suggestedUiAction, toolResultMessage, uiSnapshot } from './desktop-core.mjs';
 import { activeWindowCaptureBounds, browserTitleHint, computerScreenshotTask, hasExplicitComputerScreenshotTarget, ocrScreenshotResult } from './desktop-vision.mjs';
 
 // Four simultaneous Windows PowerShell starts can stall until their shared
@@ -26,7 +26,7 @@ export async function settleComputerSnapshotProbes(tasks, {
   concurrency = process.platform === 'win32' ? 2 : Math.max(tasks.length, 1),
 } = {}) {
   const limit = Math.max(1, Math.min(Number(concurrency) || 1, tasks.length || 1));
-  if (limit >= tasks.length) return Promise.allSettled(tasks.map((task) => task()));
+  if (limit >= tasks.length) return Promise.allSettled(tasks.map(task => Promise.resolve().then(task)));
   const results = new Array(tasks.length);
   let next = 0;
   const worker = async () => {
@@ -58,6 +58,7 @@ export async function resolveComputerDesktopSession({
 export async function computerSnapshot(args = {}, {
   desktopSessionProbe = resolveComputerDesktopSession,
   browserReadinessProbe = probeBrowserReadiness,
+  probes = {},
 } = {}) {
   // A CDP health check must not start unrelated OS GUI/PowerShell probes.
   // This is important on slow Windows machines with no interactive desktop.
@@ -73,10 +74,10 @@ export async function computerSnapshot(args = {}, {
   const captureScreenshot = desktopAvailable && screenshotRequested;
   const includeUi = args.include_ui !== false;
   const [windowsResult, displaysResult, uiResult, clipboardResult, cursorResult, shotResult, readinessResult] = await settleComputerSnapshotProbes([
-    () => inspectDesktop ? listWindows() : Promise.resolve(null),
-    () => inspectDesktop ? displayInventory() : Promise.resolve(null),
+    () => inspectDesktop ? (probes.listWindows || listWindows)({include_monitor:false}) : Promise.resolve(null),
+    () => inspectDesktop ? (probes.displayInventory || displayInventory)() : Promise.resolve(null),
     () => includeUi && inspectDesktop
-      ? uiSnapshot({
+      ? (probes.uiSnapshot || uiSnapshot)({
           max_nodes:args.max_ui_nodes || 800,
           max_depth:args.max_ui_depth || 12,
           semantic_tree:args.semantic_tree !== false,
@@ -84,8 +85,8 @@ export async function computerSnapshot(args = {}, {
           ...(args.ui_browser_dom === true ? { browser_dom:true } : {}),
         })
       : Promise.resolve(null),
-    () => inspectDesktop ? clipboard({ action:'read' }) : Promise.resolve(null),
-    () => inspectDesktop ? cursorPosition() : Promise.resolve(null),
+    () => inspectDesktop ? (probes.clipboard || clipboard)({ action:'read' }) : Promise.resolve(null),
+    () => inspectDesktop ? (probes.cursorPosition || cursorPosition)() : Promise.resolve(null),
     () => captureScreenshot ? computerScreenshotTask(args) : Promise.resolve(null),
     () => args.browser_readiness === true ? browserReadinessProbe() : Promise.resolve(null),
   ]);
@@ -95,8 +96,8 @@ export async function computerSnapshot(args = {}, {
   };
   const shapeErrors = [];
   const parsedWindows = parse(windowsResult, []);
-  const windows = Array.isArray(parsedWindows) ? parsedWindows : [];
-  if (parsedWindows !== windows && parsedWindows != null) {
+  const windows = Array.isArray(parsedWindows) ? attachWindowMonitors(parsedWindows, parse(displaysResult)) : [];
+  if (!Array.isArray(parsedWindows) && parsedWindows != null) {
     shapeErrors.push({ source:'windows', message:'window inventory returned an invalid result shape' });
   }
   const parsedDisplays = parse(displaysResult, []);
@@ -110,7 +111,7 @@ export async function computerSnapshot(args = {}, {
     shapeErrors.push({ source:'cursor', message:'cursor position returned an invalid result shape' });
   }
   const parsedUi = includeUi ? parse(uiResult, null) : null;
-  const ui = objectRecord(parsedUi) || { platform:process.platform, count:0, nodes:[], ...(includeUi ? { unavailable:true, ...(desktopSession.available === false ? { reason:desktopSession.reason } : {}) } : { skipped:true }) };
+  const ui = objectRecord(parsedUi) && Array.isArray(parsedUi.nodes) ? parsedUi : { platform:process.platform, count:0, nodes:[], ...(includeUi ? { unavailable:true, ...(desktopSession.available === false ? { reason:desktopSession.reason } : {}) } : { skipped:true }) };
   if (includeUi && parsedUi !== ui && parsedUi != null) {
     shapeErrors.push({ source:'ui', message:'accessibility snapshot returned an invalid result shape' });
   }
@@ -168,6 +169,7 @@ export async function computerSnapshot(args = {}, {
     if (bounds) {
       try {
         const targeted = await screenshotRegion({ ...bounds, padding:0 });
+        if (targeted?.isError || !targeted?.content?.some(part=>part.type==='image')) throw new Error('Targeted OCR screenshot unavailable');
         ocrShotResult = { status:'fulfilled', value:targeted };
         ocrCaptureBounds = bounds;
       } catch {
@@ -200,7 +202,7 @@ export async function computerSnapshot(args = {}, {
     ...(ocr ? { ocr } : {}),
     fallback_chain: {
       desktop_session:desktopSession,
-      accessibility: { requested:includeUi, available:includeUi && desktopAvailable && uiResult.status === 'fulfilled' && Boolean(uiResult.value), nodes:uiNodes.length },
+      accessibility: { requested:includeUi, available:includeUi && desktopAvailable && uiResult.status === 'fulfilled' && Boolean(uiResult.value) && uiResult.value.isError !== true && ui === parsedUi, nodes:uiNodes.length },
       native_browser_dom: {
         requested:includeUi && args.ui_browser_dom === true,
         available:Boolean(includeUi && ui?.browser_dom?.available),

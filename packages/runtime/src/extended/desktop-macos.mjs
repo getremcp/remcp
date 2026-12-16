@@ -2,6 +2,8 @@ import { normalizePointerButton, macKeyboardPlan, keyboardShortcutFromArgs } fro
 import { macWindowTargets, MAC_WINDOW_TARGET_TTL_MS, rememberMacWindowTarget, macWindowId, normalizeMacWindowTarget } from './desktop-macos-windows.mjs';
 export { macWindowId, normalizeMacWindowTarget };
 import path from 'node:path';
+import { MAC_WINDOW_INVENTORY_SOURCE, parseMacWindowInventory } from './desktop-macos-window-inventory.mjs';
+import { MAC_AX_BOUNDED_TRAVERSAL_SOURCE } from './desktop-macos-ax-traversal.mjs';
 import { MAC_AX_FOREGROUND_SOURCE, MAC_AX_READBACK_SOURCE, MAC_AX_ACTION_HELPERS_SOURCE } from './desktop-macos-ax-guards.mjs';
 import { image, multi, text } from '../util.mjs';
 import {
@@ -19,49 +21,13 @@ import {
   tempDir,
 } from './common.mjs';
 
-function parseTsv(value, fields) {
-  return String(value || '').split(/\r?\n/).filter(Boolean).map(line => {
-    const parts = line.split('\t');
-    return Object.fromEntries(fields.map((field, index) => [field, parts[index] ?? '']));
-  });
-}
-
 let macWindowGeneration = 0;
 
-export async function listWindows() {
-  const script = `
-set output to ""
-tell application "System Events"
- repeat with p in (application processes whose background only is false)
-  try
-   set appName to name of p
-   set appPid to unix id of p
-   set appFrontmost to false
-   try
-    set appFrontmost to frontmost of p
-   end try
-   set windowIndex to 0
-   repeat with w in windows of p
-    try
-     set pos to position of w
-     set sz to size of w
-     set isActive to (appFrontmost is true) and (windowIndex is 0)
-     set output to output & appPid & tab & windowIndex & tab & appName & tab & (name of w) & tab & isActive & tab & (item 1 of pos) & tab & (item 2 of pos) & tab & (item 1 of sz) & tab & (item 2 of sz) & linefeed
-    end try
-    set windowIndex to windowIndex + 1
-   end repeat
-  end try
- end repeat
-end tell
-return output`;
-  const { stdout } = await runOsa(script, { label: 'list windows' });
-  macWindowGeneration += 1;
-  const generation = macWindowGeneration;
-  const rows = parseTsv(stdout, ['pid','window_index','app','title','active','x','y','width','height']).map(row=>({
-    id:macWindowId(row.pid,row.window_index,generation),pid:Number(row.pid),app:row.app,title:row.title,
-    active:row.active === 'true',
-    x:Number(row.x),y:Number(row.y),width:Number(row.width),height:Number(row.height),
-  }));
+export async function listWindows(args = {}, {runOsaFn=runOsa}={}) {
+  const {stdout}=await runOsaFn(MAC_WINDOW_INVENTORY_SOURCE,{javascript:true,label:'list windows',timeout:15_000});
+  const inventory=parseMacWindowInventory(stdout);
+  const generation=++macWindowGeneration;
+  const rows=inventory.map(({window_index,...row})=>({...row,id:macWindowId(row.pid,window_index,generation)}));
   for (const [id,cached] of macWindowTargets.entries()) {
     if ((Date.now() - cached.at) > MAC_WINDOW_TARGET_TTL_MS) macWindowTargets.delete(id);
   }
@@ -223,10 +189,10 @@ const win=chooseWindow(proc);
 `;
 }
 
-export async function uiSnapshot(args = {}) {
+export async function uiSnapshot(args = {}, {runOsaFn=runOsa}={}) {
   const maxNodes=clamp(args.max_nodes,500,1,5000);
   const maxDepth=clamp(args.max_depth,8,1,32);
-  const script=`(function(){
+  const script=String.raw`(function(){
 ${macJxaTargetPrelude(args)}
 function scalar(v){
   if(v===null||v===undefined)return '';
@@ -234,12 +200,12 @@ function scalar(v){
   try{return String(v)}catch(e){return ''}
 }
 function vector(v){try{return Array.isArray(v)?v:(v==null?[]:[v])}catch(e){return []}}
-function props(e){try{return e.properties()}catch(_){return {}}}
-function children(e){try{return e.uiElements()}catch(_){return []}}
+
 const appPid=Number(proc.unixId());
 const appName=safeName(proc);
 const windowName=safeName(win);
-const out=[];
+const out=[],maxNodes=${maxNodes},maxDepth=${maxDepth};
+${MAC_AX_BOUNDED_TRAVERSAL_SOURCE}
 const winProps=props(win);
 const winPos=vector(winProps.position),winSize=vector(winProps.size);
 ${MAC_AX_FOREGROUND_SOURCE}
@@ -249,9 +215,7 @@ out.push({
   role:'Window',localized_role:'window',name:windowName,value:'',focused:Boolean(winProps.focused),enabled:winProps.enabled!==false,
   selected:Boolean(winProps.selected),frameworkId:'AX',x:Number(winPos[0]||0),y:Number(winPos[1]||0),width:Number(winSize[0]||0),height:Number(winSize[1]||0)
 });
-const stack=[];
-const roots=children(win);
-for(let i=roots.length-1;i>=0;i--)stack.push({e:roots[i],depth:1,path:'r.'+i,parent:'mac:'+appPid+':r'});
+queueChildren(win,1,'r','mac:'+appPid+':r');
 let index=1;
 while(stack.length && out.length<${maxNodes}){
   const item=stack.pop(),e=item.e,p=props(e),pos=vector(p.position),size=vector(p.size);
@@ -268,16 +232,13 @@ while(stack.length && out.length<${maxNodes}){
     x:Number(pos[0]||0),y:Number(pos[1]||0),width:Number(size[0]||0),height:Number(size[1]||0)
   });
   index+=1;
-  if(item.depth<${maxDepth}){
-    const cs=children(e);
-    for(let i=cs.length-1;i>=0;i--)stack.push({e:cs[i],depth:item.depth+1,path:item.path+'.'+i,parent:id});
-  }
+  queueChildren(e,item.depth+1,item.path,id);
 }
-return JSON.stringify({platform:'darwin',count:out.length,nodes:out,truncated:stack.length>0,max_nodes:${maxNodes},max_depth:${maxDepth}});
+return JSON.stringify({platform:'darwin',count:out.length,nodes:out,truncated:truncated||stack.length>0,partial,max_nodes:${maxNodes},max_depth:${maxDepth}});
 })()`;
-  const {stdout}=await runOsa(script,{javascript:true,label:'UI snapshot',timeout:30_000});
+  const {stdout}=await runOsaFn(script,{javascript:true,label:'UI snapshot',timeout:clamp(args.timeout_ms,30_000,100,30_000)});
   let parsed;
-  try{parsed=stdout.trim()?JSON.parse(stdout.trim()):{platform:'darwin',count:0,nodes:[]};}
+  try{parsed=JSON.parse(stdout.trim());}
   catch{throw new Error('Could not normalize macOS accessibility snapshot');}
   return jsonResult(parsed);
 }

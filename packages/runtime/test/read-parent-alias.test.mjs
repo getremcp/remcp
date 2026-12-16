@@ -30,6 +30,18 @@ test('read_file and hash_file work through the same parent alias',linux,async()=
   assert.equal(isError(hash),false,body(hash));
   assert.match(body(hash),/sha256 [0-9a-f]{64}/);
 });
+test('get_file_info matches explicit reads through an unrestricted parent alias',linux,async()=>{
+  const file=join(alias,'file.txt');
+  const result=await invokeTool('get_file_info',{path:file});
+  assert.equal(isError(result),false,body(result));
+  const info=JSON.parse(body(result));
+  assert.equal(info.type,'file');
+  assert.equal(info.size,Buffer.byteLength('known content'));
+  assert.equal(info.lineCount,1);
+  assert.equal(isError(await invokeTool('get_file_info',{path:join(alias,'leaf.png')})),true);
+  assert.equal(isError(await invokeTool('get_file_info',{path:alias})),true);
+});
+
 test('read_image still rejects a symlink leaf after parent resolution',linux,async()=>{
   assert.equal(isError(await invokeTool('read_image',{path:join(alias,'leaf.png')})),true);
 });

@@ -1,9 +1,12 @@
 import { optionalString } from './common.mjs';
 
 export const macWindowTargets = new Map();
+export const MAX_MAC_WINDOW_TARGETS = 4096;
 export const MAC_WINDOW_TARGET_TTL_MS = 5 * 60 * 1000;
 
 export function rememberMacWindowTarget(row) {
+  macWindowTargets.delete(row.id);
+  while(macWindowTargets.size>=MAX_MAC_WINDOW_TARGETS)macWindowTargets.delete(macWindowTargets.keys().next().value);
   macWindowTargets.set(row.id, {
     pid:row.pid,
     app:row.app,

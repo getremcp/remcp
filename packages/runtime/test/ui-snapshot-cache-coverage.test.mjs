@@ -100,3 +100,13 @@ test('read-only polling invalidates caches without posing as a UI mutation',asyn
  await core.withFreshUiAfterAction(async()=>({executed:true}));
  assert.equal(core.uiSnapshotMutationEpoch,mutationEpoch+2);
 });
+
+test('native error and malformed response cannot be cached as successful empty accessibility',async()=>{
+ const {uiSnapshot}=await import('../src/extended/desktop-core.mjs');
+ const {jsonResult}=await import('../src/extended/common.mjs');
+ invalidateUiSnapshotCache();
+ await assert.rejects(uiSnapshot({}, {captureNative:async()=>({isError:true,content:[{type:'text',text:'native timeout'}]})}),/native timeout/);
+ assert.equal(cachedUiNodes({}),null);
+ await assert.rejects(uiSnapshot({}, {captureNative:async()=>jsonResult({count:0})}),/invalid result shape/);
+ assert.equal(cachedUiNodes({}),null);
+});

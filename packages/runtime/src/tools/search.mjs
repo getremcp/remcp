@@ -14,7 +14,7 @@ import {
   listSearchSessions,
   waitForSearchResults,
 } from '../sessions.mjs';
-import { clampInteger, displayPath, fail, globToRegExp, looksBinary, requireString, resolveSafePath, splitLines, text } from '../util.mjs';
+import { clampInteger, displayPath, fail, globToRegExp, looksBinary, requireString, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', '.cache', '__pycache__', '.venv', 'venv']);
 const SKIP_GLOBS = [...SKIP_DIRECTORIES].flatMap(name => [`!**/${name}/`, `!**/${name}/**`]);
@@ -216,8 +216,7 @@ async function walk(node, options, onFile, isRoot = true) {
 }
 
 function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreCase, includeHidden, includeIgnored, contextLines, maxResults, patternIsLiteral }) {
-  // Flags must come before the `--` separator: anything after it is treated as a path,
-  // which silently turned `--hidden` into a search target.
+  // Flags must precede the `--` path separator.
   // Ignore ambient ripgrep configuration, including options that follow links.
   const args = ['--no-config', '--no-follow', '--no-heading', '--color', 'never'];
   const directorySearch = target.kind === 'directory';
@@ -234,10 +233,7 @@ function runRipgrep(session, { target, pattern, searchType, filePattern, ignoreC
     ? fileNameMatcher(pattern, ignoreCase) : null;
   if (searchType === 'files') {
     args.push('--files');
-    // Globs are case-sensitive even under --ignore-case, so a case-insensitive file
-    // search needs --iglob.
-    // Multiple positive rg globs form a union, not an intersection. When
-    // filePattern is present, apply the independent name filter to results.
+    // --iglob is needed for case-insensitive filenames; apply name/glob intersection separately.
     if (!intersectName) args.push(ignoreCase ? '--iglob' : '-g', ripgrepGlob(fileNameGlob(pattern)));
     // Last matching ripgrep glob wins. Explicit default exclusions must follow
     // both caller-supplied filename filters and the generated name glob.
@@ -405,7 +401,8 @@ async function runFallback(session, { target, matcher, searchType, filePattern, 
   finishSearchSession(session, session.status === 'running' ? (collected >= maxResults || session.resultBudgetReached ? 'capped' : 'completed') : session.status);
 }
 
-export async function startSearchTool(args) {
+export async function startSearchTool(args, extra = {}) {
+  throwIfCancelled(extra.signal);
   const target = await resolveSafePath(args.path);
   const pattern = requireString(args.pattern, 'pattern');
   const searchType = String(args.searchType || 'content').toLowerCase();
@@ -418,22 +415,23 @@ export async function startSearchTool(args) {
   const contextLines = clampInteger(args.contextLines, 0, 0, 10);
   const maxResults = clampInteger(args.maxResults, 200, 1, 5000);
   const matcher = searchType === 'content' ? normalizePattern(pattern, args.literalSearch === true, ignoreCase) : { regex: null, literal: pattern, patternIsLiteral: false };
+  throwIfCancelled(extra.signal);
   const openedTarget = await openSearchTarget(target);
+  if (extra.signal?.aborted) { await openedTarget.close().catch(()=>{}); throwIfCancelled(extra.signal); }
   const session = createSearchSession({ type: searchType, pattern, path: target, filePattern });
   session.release = openedTarget.close;
   countEvent('searchesStarted');
   recordEvent('session_started', { sessionKind: 'search', success: true });
   const options = { target: openedTarget, pattern, searchType, filePattern, ignoreCase, includeHidden, includeIgnored, contextLines, maxResults, matcher, patternIsLiteral: matcher.patternIsLiteral === true };
-  // Explicit file operands bypass ripgrep globs. On Linux the operand is
-  // also a pinned fd, not the original filename. Apply the same basename
-  // filter as the fallback; filename-only searches need no external process.
+  // Explicit file operands bypass ripgrep globs; apply the basename filter directly.
   const directFileGlobs = splitGlobs(filePattern).map(glob => searchGlobMatcher(glob));
   const directFileExcluded = openedTarget.kind === 'file' && directFileGlobs.length > 0 &&
     !directFileGlobs.some(glob => glob(searchRelativePath(path.basename(openedTarget.displayPath))));
   if (directFileExcluded) finishSearchSession(session, 'completed');
   else if (ripgrep() && !(openedTarget.kind === 'file' && searchType === 'files')) runRipgrep(session, options);
   else void runFallback(session, options).catch(error => finishSearchSession(session, 'failed', error instanceof Error ? error.message : String(error)));
-  await waitForSearchResults(session, 1, 800);
+  await waitForSearchResults(session, 1, 800, extra.signal);
+  if (extra.signal?.aborted) { if(session.status==='running') await stopSearchTool({sessionId:session.id}); throwIfCancelled(extra.signal); }
   const initial = session.results.slice(0, 50);
   const status = session.error ? `failed: ${session.error}` : session.status;
   return text([
@@ -445,12 +443,14 @@ export async function startSearchTool(args) {
   ].filter(Boolean).join('\n'));
 }
 
-export async function getMoreSearchResultsTool(args) {
+export async function getMoreSearchResultsTool(args, extra = {}) {
+  throwIfCancelled(extra.signal);
   const sessionId = requireString(args.sessionId, 'sessionId');
-  const session = getSearchSession(sessionId) || fail(`No search session ${sessionId}`);
+  const session = getSearchSession(sessionId) || fail('No search session; use list_searches to refresh handles.');
   const length = clampInteger(args.length, 100, 1, 1000);
   const offset = Number.isFinite(Number(args.offset)) ? Math.trunc(Number(args.offset)) : 0;
-  if (offset >= 0) await waitForSearchResults(session, offset + length, 1000);
+  if (offset >= 0) await waitForSearchResults(session, offset + length, 1000, extra.signal);
+  throwIfCancelled(extra.signal);
   const total = session.results.length;
   let start;
   let end;
@@ -471,7 +471,7 @@ export async function getMoreSearchResultsTool(args) {
 
 export async function stopSearchTool(args) {
   const sessionId = requireString(args.sessionId, 'sessionId');
-  const session = getSearchSession(sessionId) || fail(`No search session ${sessionId}`);
+  const session = getSearchSession(sessionId) || fail('No search session; use list_searches to refresh handles.');
   if (session.status !== 'running') return text(`Search ${sessionId} already ${session.status} with ${session.results.length} results.`);
   session.status = 'stopped';
   try { session.cancel?.(); } catch {}

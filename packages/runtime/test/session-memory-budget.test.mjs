@@ -87,3 +87,20 @@ test('stdio close releases the child and retains late partial output',async()=>{
  assert.equal(s.partial,'');
  assert.deepEqual(s.lines,['early','late output']);
 });
+
+test('expiration cannot discard a process whose output pipe has not closed',async()=>{
+ const {sweep,releaseProcessChild}=await import('../src/sessions.mjs');
+ const s=createProcessSession({pid:983002,child:{},command:'fixture',shell:'test',outputPending:true});
+ markProcessExited(s,0,null);s.finishedAt=Date.now()-31*60*1000;
+ sweep();assert.equal(getProcessSession(s.pid),s);
+ const originalExit=s.finishedAt;
+ appendProcessOutput(s,'late line\n');releaseProcessChild(s);sweep();
+ assert.equal(s.finishedAt,originalExit,'runtime duration must retain actual exit time');
+ assert.equal(getProcessSession(s.pid),s);assert.deepEqual(s.lines,['late line']);
+ sweep(s.outputClosedAt+31*60*1000);assert.equal(getProcessSession(s.pid),null);
+});
+test('search handles are opaque and unique rather than restarting at search-1',()=>{
+ const a=search(),b=search();
+ try{assert.match(a.id,/^search-[0-9a-f-]{36}$/);assert.notEqual(a.id,b.id);}
+ finally{finishSearchSession(a,'completed');finishSearchSession(b,'completed');}
+});

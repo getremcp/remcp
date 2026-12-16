@@ -109,3 +109,13 @@ test('scope classification to supported tool names and anchored signatures', () 
     assert.equal(classifyRuntimeToolError(new ToolError(message),tool),'tool_error');
   }
 });
+
+test('stale handles and disabled CDP keep bounded actionable telemetry categories',()=>{
+ const processError=new ToolError('No ReMCP session with pid 123; use list_sessions to refresh handles.');
+ const searchError=new ToolError('No search session; use list_searches to refresh handles.');
+ assert.equal(classifyRuntimeToolError(processError,'read_process_output'),'not_found');
+ assert.equal(classifyRuntimeToolError(searchError,'stop_search'),'not_found');
+ assert.equal(classifyRuntimeToolError(searchError,'get_more_search_results'),'not_found');
+ assert.equal(classifyRuntimeToolError(searchError,'read_file'),'tool_error');
+ assert.equal(classifyRuntimeToolError(new Error('Browser control is disabled for remote runtime; set REMCP_BROWSER_REMOTE_ENABLED=1 only on a trusted local runtime'),'browser_tabs'),'blocked');
+});

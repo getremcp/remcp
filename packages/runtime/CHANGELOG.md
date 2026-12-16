@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.310 — 2026-12-16
+
+- Bound directory and bulk-file traversal, reuse admitted directory descriptors on Linux, and read unrestricted Windows file metadata without opening exclusively locked contents.
+- Correct unified diff context and EOF markers, support standard Git new-file headers, preserve BOM/UTF-16 encodings, use linear line matching, and reject overlapping or ambiguous edits. Validate patch batches before writing; reject stale file snapshots before truncation.
+- Retain exited process output until streams close, use unique search handles, and propagate cancellation through initial terminal waits and search polling.
+- Bound CDP target validation and navigation readiness; no-wait navigation does not wait for a load event.
+- Avoid redundant desktop display enumeration, preserve snapshot sub-capture failures, and share native Windows accessibility timeout budgets.
+- Limit macOS accessibility queue and window-target cache size, mask PIN values, and batch JSON window discovery while retaining the original AX indices.
+
 ## 0.2.309 — 2026-12-15
 
 - Version alignment with ReMCP 0.2.309. The Windows lazy files-provider binding and cabinet scope-label fixes are in the client package; runtime source behavior is unchanged.

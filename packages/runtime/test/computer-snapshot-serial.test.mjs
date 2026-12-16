@@ -100,3 +100,37 @@ test('Windows snapshot concurrency is capped at two probes', async () => {
   assert.equal(order.filter((entry) => entry.startsWith('end:')).length, 4);
   assert.deepEqual(results.map((result) => result.value), ['a', 'b', 'c', 'd']);
 });
+
+test('parallel probes retain synchronous errors without skipping other probes', async () => {
+  const results=await settleComputerSnapshotProbes([()=>{throw new Error('failed')},()=>42],{concurrency:2});
+  assert.equal(results[0].status,'rejected');
+  assert.deepEqual(results[1],{status:'fulfilled',value:42});
+});
+
+test('desktop snapshot requests one display inventory and maps windows using that result', async () => {
+  const {jsonResult}=await import('../src/extended/common.mjs');
+  let displayCalls=0,windowArgs;
+  const result=await computerSnapshot({include_ui:false,include_browser:false,include_screenshot:false,include_ocr:false},{
+    desktopSessionProbe:async()=>({status:'available',available:true}),
+    probes:{listWindows:async args=>{windowArgs=args;return jsonResult([{id:'window',x:-900,y:10,width:800,height:600}]);},
+      displayInventory:async()=>{displayCalls++;return jsonResult([{name:'main',x:0,y:0,width:1920,height:1080},{name:'left',x:-1920,y:0,width:1920,height:1080}]);},
+      clipboard:async()=>({content:[{type:'text',text:''}]}),cursorPosition:async()=>jsonResult({x:1,y:2})}
+  });
+  assert.equal(windowArgs.include_monitor,false);assert.equal(displayCalls,1);
+  assert.equal(result.structuredContent.windows[0].monitor,'left');assert.equal(result.structuredContent.windows[0].monitor_index,1);
+});
+
+test('desktop snapshot preserves partial success but reports failed accessibility unavailable',async()=>{
+ const {jsonResult}=await import('../src/extended/common.mjs');
+ const probes={listWindows:async()=>jsonResult([]),displayInventory:async()=>jsonResult([]),clipboard:async()=>({content:[{type:'text',text:''}]}),cursorPosition:async()=>jsonResult({x:1,y:2}),uiSnapshot:async()=>({isError:true,content:[{type:'text',text:'native timeout'}]})};
+ const options={desktopSessionProbe:async()=>({status:'available',available:true}),probes};
+ const args={include_screenshot:false,include_browser:false,include_ocr:false};
+ const result=await computerSnapshot(args,options);
+ assert.equal(result.structuredContent.ui.unavailable,true);
+ assert.equal(result.structuredContent.fallback_chain.accessibility.available,false);
+ assert.deepEqual(result.structuredContent.errors,[{source:'ui',message:'native timeout'}]);
+ probes.uiSnapshot=async()=>jsonResult({count:0});
+ const malformed=await computerSnapshot(args,options);
+ assert.equal(malformed.structuredContent.fallback_chain.accessibility.available,false);
+ assert.match(malformed.structuredContent.errors[0].message,/invalid result shape/);
+});

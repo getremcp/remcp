@@ -17,7 +17,7 @@ function maxLimit(value,fallback,max){
 }
 
 export function uiSnapshotCacheCovers(snapshot,args={}) {
-  if (!snapshot || !Array.isArray(snapshot.payload?.nodes)) return false;
+  if (!snapshot || snapshot.payload?.partial===true || !Array.isArray(snapshot.payload?.nodes)) return false;
   const captured=scope(snapshot.args);
   const requested=scope(args);
   if (captured.activeOnly!==requested.activeOnly ||

@@ -50,3 +50,25 @@ test('flushing clears the queue and reports counters', async () => {
   await flush();
   assert.equal(telemetryStatus().buffered, 0);
 });
+
+test('apply_patch reports fixed failure classes without leaking patch text or paths', async () => {
+  const { writeFileSync, existsSync } = await import('node:fs');
+  resetTelemetryForTests();
+  const batches = [];
+  setTelemetrySink(async payload => { batches.push(payload); });
+  const target = join(root, 'sensitive-patch-target.txt');
+  const missing = join(root, 'missing-patch-target.txt');
+  writeFileSync(target, 'original\n');
+  const mismatch = await invokeTool('apply_patch', { path: target, patch: '@@ -1 +1 @@\n-PRIVATE-CONTEXT\n+replacement\n' });
+  const malformed = await invokeTool('apply_patch', { path: target, patch: '@@ -1 +1,2 @@\n-original\n+replacement\n' });
+  const absent = await invokeTool('apply_patch', { path: missing, patch: '--- a/missing.txt\n+++ b/missing.txt\n@@ -0,0 +1 @@\n+replacement\n' });
+  assert.equal(mismatch.isError, true);
+  assert.equal(malformed.isError, true);
+  assert.equal(absent.isError, true);
+  assert.equal(existsSync(missing), false, 'a patch against an existing file must not create a missing target');
+  await flush();
+  const events = batches.flatMap(batch => batch.events).filter(event => event.tool === 'apply_patch');
+  assert.deepEqual(events.map(event => event.errorKind), ['not_found', 'invalid_input', 'not_found']);
+  assert.ok(events.every(event => event.success === false));
+  assert.doesNotMatch(JSON.stringify(batches), /sensitive-patch-target|missing-patch-target|PRIVATE-CONTEXT|replacement/);
+});

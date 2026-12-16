@@ -185,7 +185,7 @@ export async function browserCapabilityAvailable(endpoint, timeoutMs = 500) {
 // Validating every tab sequentially can require hundreds of serial DNS lookups,
 // making browser_tabs exceed the relay's deadline on machines with many tabs.
 // Keep DNS and security validation, but bound both the work and its concurrency.
-export async function filterBrowserTargets(list, { validate = assertResolvedPageUrl, targetId = null, titleContains = null, urlContains = null, endpoint = null, requireUnique = false } = {}) {
+export async function filterBrowserTargets(list, { validate = assertResolvedPageUrl, targetId = null, titleContains = null, urlContains = null, endpoint = null, requireUnique = false, validationTimeoutMs = 5000 } = {}) {
   if (!Array.isArray(list)) return [];
   const candidates = [];
   const titleNeedle = String(titleContains || '').toLowerCase();
@@ -221,9 +221,9 @@ export async function filterBrowserTargets(list, { validate = assertResolvedPage
   // targets; the bounded DNS/allowlist decision is shared *only within this call*.
   // Never cache across requests: every new call must revalidate DNS rebinding.
   const sharedHostChecks = validate === assertResolvedPageUrl ? new Map() : null;
-  let cursor = 0;
-  await Promise.all(Array.from({ length: Math.min(8, candidates.length) }, async () => {
-    while (cursor < candidates.length) {
+  let cursor = 0, stopped = false, timer;
+  const work = Promise.all(Array.from({ length: Math.min(8, candidates.length) }, async () => {
+    while (!stopped && cursor < candidates.length) {
       const index = cursor++;
       try {
         const rawUrl = candidates[index].url;
@@ -249,6 +249,17 @@ export async function filterBrowserTargets(list, { validate = assertResolvedPage
       }
     }
   }));
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        stopped = true;
+        reject(new Error('Browser tab validation timed out; retry with a narrower selector.'));
+      }, clamp(validationTimeoutMs,5000,10,30000));
+    });
+    // DNS lookup itself may not be cancellable. Never queue another lookup
+    // after timeout, or return an unverified/ambiguously scoped target.
+    await Promise.race([work, timeout]);
+  } finally { stopped=true; clearTimeout(timer); }
   const targets = [];
   for (let i = 0; i < candidates.length && targets.length < 500; i++) {
     if (safe[i]) targets.push(candidates[i]);
@@ -274,6 +285,7 @@ export async function listBrowserTargets(endpoint, { targetId = null, titleConta
     const label = configured ? 'The configured CDP endpoint' : 'Browser CDP endpoint';
     throw new Error(`${label} is unavailable at ${base.origin}. Read-only browser_tabs and browser_snapshot do not launch a browser. Use ui_snapshot and ui_find for the existing browser window; do not retry this CDP endpoint unchanged. Only browser_navigate(action=new_tab), when explicitly requested, may start a local isolated browser.${browserLaunchExitHint({ configured })}`);
   }
+  if (!Array.isArray(list)) throw new Error('Invalid CDP tab discovery response; expected a page list.');
   // Retain the current bounded concurrent DNS/security checks for up to 1000 tabs.
   return filterBrowserTargets(list, { targetId, titleContains, urlContains, validate, endpoint:base, requireUnique });
 }

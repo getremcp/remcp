@@ -1,9 +1,9 @@
 import process from 'node:process';
+import {randomUUID} from 'node:crypto';
 import { liveConfig, runtimeConfig } from './config.mjs';
 
 const processSessions = new Map();
 const searchSessions = new Map();
-let searchCounter = 0;
 
 const EXITED_SESSION_TTL_MS = 30 * 60 * 1000;
 // A stream with no newlines (a minified bundle, `yes`, a binary accidentally catted)
@@ -26,7 +26,7 @@ function pruneCompletedHistory() {
     completed.push({map, key, session, weight});
   };
   for (const [pid, session] of processSessions) {
-    if (!session.exited || session.child) continue;
+    if (!session.exited || session.child || session.outputPending) continue;
     add(processSessions, pid, session, 256 + session.bufferedChars + session.lines.length * 32 +
       session.partial.length + (session.lastPartialRead?.length || 0) + (session.command?.length || 0));
   }
@@ -36,7 +36,7 @@ function pruneCompletedHistory() {
       (session.pattern?.length || 0) + (session.path?.length || 0) + (session.warning?.length || 0));
   }
   if (units <= MAX_COMPLETED_HISTORY_UNITS && completed.length <= MAX_COMPLETED_SESSIONS) return;
-  completed.sort((a,b) => a.session.finishedAt - b.session.finishedAt);
+  completed.sort((a,b) => (a.session.outputClosedAt ?? a.session.finishedAt) - (b.session.outputClosedAt ?? b.session.finishedAt));
   let count = completed.length;
   for (const item of completed) {
     if (units <= MAX_COMPLETED_HISTORY_UNITS && count <= MAX_COMPLETED_SESSIONS) break;
@@ -180,6 +180,7 @@ export function releaseProcessChild(session) {
   // exit may precede stdio close, so retain the child until streams finish.
   session.child = null;
   session.outputPending = false;
+  session.outputClosedAt = Date.now();
   if (session.partial) { pushLine(session, session.partial); session.partial = ''; }
   trimBuffer(session);
   notify(session);
@@ -350,7 +351,7 @@ export async function waitForProcessExit(session, timeoutMs) {
 
 export function createSearchSession({ type, pattern, path, filePattern }) {
   const session = {
-    id: `search-${++searchCounter}`,
+    id: `search-${randomUUID()}`,
     type,
     pattern,
     path,
@@ -411,14 +412,15 @@ export function listSearchSessions() {
   return [...searchSessions.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
 
-export async function waitForSearchResults(session, count, timeoutMs) {
+export async function waitForSearchResults(session, count, timeoutMs, signal = null) {
   if (session.results.length >= count || session.status !== 'running') return;
-  await waiter(session, timeoutMs);
+  await waiter(session, timeoutMs, signal);
 }
 
 export function sweep(now = Date.now()) {
   for (const [pid, session] of processSessions) {
-    if (session.exited && session.finishedAt && now - session.finishedAt > EXITED_SESSION_TTL_MS) processSessions.delete(pid);
+    const retainedSince = session.outputClosedAt ?? session.finishedAt;
+    if (session.exited && !session.child && !session.outputPending && retainedSince && now - retainedSince > EXITED_SESSION_TTL_MS) processSessions.delete(pid);
   }
   for (const [id, session] of searchSessions) {
     if (session.status !== 'running' && session.finishedAt && now - session.finishedAt > EXITED_SESSION_TTL_MS) searchSessions.delete(id);

@@ -43,7 +43,8 @@ switch('${action}'){
   await runPowerShellFn(script,{label:'window action'});
   return text(`Window action ${action} completed.`);
 }
-export async function uiSnapshot(args = {}, {runPowerShellFn=runPowerShell}={}) {
+export async function uiSnapshot(args = {}, {runPowerShellFn=runPowerShell,msaaSnapshotFn=msaaBrowserSnapshot,nowFn=()=>performance.now()}={}) {
+  const deadline=nowFn()+clamp(args.timeout_ms,30_000,100,30_000);
   const maxNodes = clamp(args.max_nodes, 500, 1, 5000);
   const maxDepth = clamp(args.max_depth, 8, 1, 32);
   const browserDom = args.browser_dom === true;
@@ -139,10 +140,11 @@ while($q.Count -gt 0 -and $seen -lt ${maxNodes}){
  }catch{if($script:remcpWinFormsEditBlocked){throw}}
 }
 [pscustomobject]@{platform='win32';count=$o.Count;nodes=@($o);truncated=($q.Count -gt 0);max_nodes=${maxNodes};browser_dom=[pscustomobject]@{requested=${browserDom ? '$true' : '$false'};available=($null -ne $browserProvider);provider=$browserProvider}}|ConvertTo-Json -Compress -Depth 8`;
-  const { stdout } = await runPowerShellFn(script, { label:'UI snapshot', timeout:30_000 });
+  const { stdout } = await runPowerShellFn(script, { label:'UI snapshot', timeout:Math.max(1,Math.floor(deadline-nowFn())) });
   const parsed = stdout.trim() ? JSON.parse(stdout) : { platform:'win32', count:0, nodes:[] };
-  if (browserDom && !parsed?.browser_dom?.available) {
-    const fallback = await msaaBrowserSnapshot(args).catch(() => null);
+  const remaining=Math.floor(deadline-nowFn());
+  if (browserDom && !parsed?.browser_dom?.available && remaining>=100) {
+    const fallback = await msaaSnapshotFn({...args,timeout_ms:remaining}).catch(() => null);
     if (fallback?.nodes?.length) return jsonResult(fallback);
   }
   return jsonResult(parsed);

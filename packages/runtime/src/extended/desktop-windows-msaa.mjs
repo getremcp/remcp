@@ -68,7 +68,7 @@ function Walk-Acc($acc,[int]$depth,[string]$path,[bool]$inDocument,[string]$pare
 }
 Walk-Acc $rootAcc 0 'r' $false $null
 [pscustomobject]@{platform='win32';count=$nodes.Count;nodes=@($nodes);truncated=$truncated;max_nodes=${maxNodes};browser_dom=[pscustomobject]@{requested=$true;available=($nodes.Count -gt 0);provider='msaa-iaccessible'}}|ConvertTo-Json -Compress -Depth 7`;
-  const { stdout } = await runPowerShell(script, { label:'MSAA browser accessibility snapshot', timeout:30_000 });
+  const { stdout } = await runPowerShell(script, { label:'MSAA browser accessibility snapshot', timeout:clamp(args.timeout_ms,30_000,100,30_000) });
   return stdout.trim() ? JSON.parse(stdout) : { platform:'win32', count:0, nodes:[], browser_dom:{ requested:true, available:false, provider:'msaa-iaccessible' } };
 }
 

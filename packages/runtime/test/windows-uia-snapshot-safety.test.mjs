@@ -74,3 +74,15 @@ test('legacy MSAA fallback never reads unverified edit or protected values',asyn
   assert.match(source,/password=\$privateField/);
   assert.match(source,/if\(-not \$privateField -and \$role -in @\(42,46,47\)\)/);
 });
+
+test('Windows UIA respects caller timeout and shares it with MSAA fallback', async()=>{
+ let now=0,primary,fallback;
+ const result=await uiSnapshot({browser_dom:true,timeout_ms:1200},{
+  nowFn:()=>now,runPowerShellFn:async(_script,options)=>{primary=options.timeout;now=950;return {stdout:JSON.stringify({platform:'win32',nodes:[],browser_dom:{available:false}})};},
+  msaaSnapshotFn:async args=>{fallback=args.timeout_ms;return {platform:'win32',nodes:[{name:'fixture'}]};}
+ });
+ assert.equal(primary,1200);assert.equal(fallback,250);assert.equal(resultValue(result).nodes.length,1);
+ let lateCalls=0;
+ await uiSnapshot({browser_dom:true,timeout_ms:1000},{nowFn:()=>now,runPowerShellFn:async()=>{now+=1000;return {stdout:'{"nodes":[]}'};},msaaSnapshotFn:async()=>{lateCalls++;return null;}});
+ assert.equal(lateCalls,0,'fallback must not start after deadline');
+});

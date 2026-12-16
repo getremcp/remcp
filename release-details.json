@@ -1,9 +1,18 @@
 {
-  "version": "0.2.309",
-  "title": "Windows encrypted files reconnect reliably and show the exact scope.",
+  "version": "0.2.310",
+  "title": "More reliable file operations, desktop discovery, browser navigation and relay handoffs.",
   "changes": [
-    "Expose the pinned Windows file peer from the bound E2EE provider so the lazily opened DPAPI/NTFS provider reports its confined runtime after agent startup. Remembered Windows browsers now reconnect and list/read encrypted files without repeating local consent.",
-    "Show the verified Windows scope mode (windows-files-read) and the exact Windows read-only tools in the cabinet encrypted files panel.",
-    "Preserve local approval, exact-root confinement, Stop, authenticated HPKE transport and the existing signaling boundaries."
+    "Reduce repeated filesystem traversal work, bound bulk read preparation, and allow metadata-only inspection of locked Windows files without bypassing file-access restrictions.",
+    "Generate valid unified diffs, preserve UTF-8 BOM and UTF-16 text, reject ambiguous edits, and validate multi-file patch context before starting writes. Unsupported delete and rename diffs fail explicitly; completed writes are not transactionally rolled back after an I/O failure.",
+    "Preserve late terminal output, make search handles unique across restarts, and respect cancellation while waiting for results.",
+    "Bound browser discovery and navigation waits without relaxing endpoint checks or launching a browser automatically.",
+    "Batch macOS window discovery, bound accessibility traversal and window caches, and retain partial-capture evidence. Share the Windows accessibility timeout across native fallbacks and avoid duplicate display inventory in composite snapshots.",
+    "Bound Redis presence reads, fence stale WebSocket handoffs and late replies, and classify E2EE dispatch failures with fixed, payload-free metrics.",
+    "Coalesce concurrent authoritative metadata reads, bound shared-lease account-change checks, and attribute failed device pings only after account-scoped verification.",
+    "Use fresh, owner-scoped E2EE admission and response checks without retrieving device credentials or shared metadata; bound each lookup and honor cancellation.",
+    "Cap concurrent E2EE owner lookups per database pool, including abandoned requests until their SQL promises settle; reject excess work without adding a queue.",
+    "Separate database availability, capacity, interruption and timeout failures from authorization refusals; expose bounded per-stage E2EE latency histograms without private labels.",
+    "Reject malformed public E2EE envelopes before database owner checks while retaining authentication, fresh owner admission and response authorization.",
+    "Keep failure accounting off legacy ping admission and non-paired IDs; reject inconsistent foreign ownership metadata without adding a successful ping preflight."
   ]
 }

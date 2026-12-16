@@ -2,7 +2,7 @@ import { toolHandlers } from './catalog.mjs';
 import { extendedToolHandlers } from './extended/catalog.mjs';
 import { describeFilesystemFailure } from './permissions.mjs';
 import { recordEvent } from './telemetry.mjs';
-import { classifyRuntimeToolError } from './error-classes.mjs';
+import { classifyRuntimeToolError, resultFailureKind } from './error-classes.mjs';
 import { ToolError, text } from './util.mjs';
 
 export function hasTool(name) {
@@ -21,7 +21,7 @@ export async function invokeTool(name, args = {}, extra = {}) {
   }
   try {
     const result = await definition.handler(args || {}, extra || {});
-    recordEvent('tool_call', { tool: definition.name, durationMs: performance.now() - started, success: result?.isError !== true, ...(result?.isError === true ? { errorKind:'tool_error' } : {}) });
+    recordEvent('tool_call', { tool: definition.name, durationMs: performance.now() - started, success: result?.isError !== true, ...(result?.isError === true ? { errorKind: resultFailureKind(result) } : {}) });
     return result;
   } catch (error) {
     recordEvent('tool_call', { tool: definition.name, durationMs: performance.now() - started, success: false, errorKind: classifyRuntimeToolError(error, definition.name) });
