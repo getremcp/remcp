@@ -1,18 +1,16 @@
 {
-  "version": "0.2.310",
-  "title": "More reliable file operations, desktop discovery, browser navigation and relay handoffs.",
+  "version": "0.2.311",
+  "title": "Opt-in Linux screen encoding, safer remote control and workspace fixes.",
   "changes": [
-    "Reduce repeated filesystem traversal work, bound bulk read preparation, and allow metadata-only inspection of locked Windows files without bypassing file-access restrictions.",
-    "Generate valid unified diffs, preserve UTF-8 BOM and UTF-16 text, reject ambiguous edits, and validate multi-file patch context before starting writes. Unsupported delete and rename diffs fail explicitly; completed writes are not transactionally rolled back after an I/O failure.",
-    "Preserve late terminal output, make search handles unique across restarts, and respect cancellation while waiting for results.",
-    "Bound browser discovery and navigation waits without relaxing endpoint checks or launching a browser automatically.",
-    "Batch macOS window discovery, bound accessibility traversal and window caches, and retain partial-capture evidence. Share the Windows accessibility timeout across native fallbacks and avoid duplicate display inventory in composite snapshots.",
-    "Bound Redis presence reads, fence stale WebSocket handoffs and late replies, and classify E2EE dispatch failures with fixed, payload-free metrics.",
-    "Coalesce concurrent authoritative metadata reads, bound shared-lease account-change checks, and attribute failed device pings only after account-scoped verification.",
-    "Use fresh, owner-scoped E2EE admission and response checks without retrieving device credentials or shared metadata; bound each lookup and honor cancellation.",
-    "Cap concurrent E2EE owner lookups per database pool, including abandoned requests until their SQL promises settle; reject excess work without adding a queue.",
-    "Separate database availability, capacity, interruption and timeout failures from authorization refusals; expose bounded per-stage E2EE latency histograms without private labels.",
-    "Reject malformed public E2EE envelopes before database owner checks while retaining authentication, fresh owner admission and response authorization.",
-    "Keep failure accounting off legacy ping admission and non-paired IDs; reject inconsistent foreign ownership metadata without adding a successful ping preflight."
+    "Add a consent-scoped, explicitly enabled Linux portal VAAPI H.264 path for the full-HD ultra profile, with software encoding retained as the default.",
+    "Overlap capture preparation and encoding using at most one prepared frame; discard stale frames and recheck session and quality limits.",
+    "Fall back once to software on unavailable hardware or sustained local encode latency, retaining RTP identity and bitrate feedback. Stop fails closed if native cleanup cannot be confirmed.",
+    "Keep encrypted remote-control input fenced with fixed local Stop diagnostics, preserve immediate Stop on invalid acknowledgement receipts, and return keyboard focus to the visible dock handle when Escape closes session controls.",
+    "Explain provider pop-up, browser storage and sign-in return failures with fixed recovery guidance, and show the Plans & billing destination context on login without echoing untrusted input.",
+    "Confirm Linux E2EE identity absence with Secret Service metadata that checks both unlocked and locked results, distinguishing an unavailable or locked keyring from a missing identity and explaining automatic-login recovery.",
+    "Mark late directory enumerations as incomplete when the traversal budget expires after native readdir settles, instead of reporting an empty directory.",
+    "Clarify AI workspace computer connection availability without silently changing the selected scope, show local elapsed reply time, and separate file metadata lookup failure reasons from other failures in analytics.",
+    "Ignore queued WebSocket pong messages from replaced relay connections rather than marking stale presence.",
+    "Synthetic local tests show near-60 FPS decoding before hardware slowdown and after software fallback; sustained hardware display at 60 FPS, real screen consent and WAN acceptance are not established."
   ]
 }

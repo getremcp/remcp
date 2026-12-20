@@ -305,8 +305,9 @@ function listBudget(header, signal) {
   let visited = 0;
   const state = {
     rows, signal, full:false,
+    expired() { return state.full ||= performance.now() >= deadline; },
     visit() {
-      if (visited >= 20_000 || performance.now() >= deadline) { state.full = true; return false; }
+      if (visited >= 20_000 || state.expired()) { state.full = true; return false; }
       visited += 1;
       return true;
     },
@@ -334,6 +335,8 @@ export async function listEntry(directory, depth, maxDepth, prefix, pattern, dis
     state.add(`${prefix}[DENIED] ${path.basename(displayBase)} (${error instanceof Error ? error.code || error.message : 'unreadable'})`);
     return;
   }
+  throwIfCancelled(state.signal);
+  if (state.expired()) return;
   entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   for (const entry of entries) {
     throwIfCancelled(state.signal);

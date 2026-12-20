@@ -278,6 +278,7 @@ export function createDesktopWebRtcBridge({
     ];
     const workerEnv=Object.fromEntries(allowed.filter(key=>typeof env[key]==='string')
       .map(key=>[key,env[key]]));
+    if(platform==='linux'&&source==='portal'&&!frozenExe&&env.REMCP_WEBRTC_VAAPI==='1')workerEnv.REMCP_WEBRTC_VAAPI='1';
     // aiortc may live in a Python venv while Ubuntu supplies GObject
     // introspection only as a distro package. Extend the worker's import
     // path, not the agent/system environment; never install with sudo.

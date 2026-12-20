@@ -72,13 +72,22 @@ function run(command,args,input='',options={}) {
   });
 }
 // libsecret exits 1 with no stdout for both "not found" and a locked login
-// keyring. `search --all` reaches the item metadata and reports the lock.
+// keyring. An empty lookup alone cannot establish that the identity is absent.
 const VAULT_LOCKED=/cannot get secret of a locked object|locked collection|is locked/i;
 export function vaultLookupVerdict({code,output,stderr}={}){
   if(code===0&&typeof output==='string'&&output.length>0)return 'found';
   if(VAULT_LOCKED.test(String(stderr||'')))return 'locked';
-  if(code===1&&!output)return 'missing';
+  if(code===1&&!output&&!String(stderr||'').trim())return 'missing';
   return 'unavailable';
+}
+// A second probe can time out while the desktop waits for an owner prompt.
+// Only an uneventful search may confirm absence, never an ambiguous failure.
+export function vaultProbeConfirmsAbsence(probe){
+  if(!probe||String(probe.stderr||'').trim())return false;
+  // gdbus prints (unlocked object paths, locked object paths). Accept only
+  // two empty arrays. Never log item paths, diagnostics or command output.
+  return probe.code===0&&typeof probe.output==='string'&&
+    /^\(\s*@ao\s+\[\]\s*,\s*@ao\s+\[\]\s*\)$/.test(probe.output.trim());
 }
 export function vaultStderrReportsLock(stderr){
   return VAULT_LOCKED.test(String(stderr||''));
@@ -189,15 +198,14 @@ export function createE2eeVault({directory=configDir,profile='device'}={}) {
         '',{env:environment,captureStderr:true});
       const verdict=vaultLookupVerdict(result);
       if(verdict==='missing'){
-        // A locked login keyring hides an existing item behind exit 1 with no
-        // stdout. Ask libsecret for the item metadata before reporting a
-        // missing identity, so the agent waits for unlock instead of exiting.
-        let probe;
-        try{
-          probe=await run(executable,['search','--all','service',SERVICE],'',
-            {env:environment,captureStderr:true});
-        }catch{probe=null;}
-        if(probe&&vaultStderrReportsLock(probe.stderr))throw unavailable();
+        // libsecret search may silently skip locked items. SearchItems returns
+        // both sets of paths without unlocking or retrieving any other secrets.
+        // SERVICE is constant and account is the profile's SHA-256 hex digest.
+        const probe=await run('/usr/bin/gdbus',['call','--session',
+          '--dest','org.freedesktop.secrets','--object-path','/org/freedesktop/secrets',
+          '--method','org.freedesktop.Secret.Service.SearchItems',
+          JSON.stringify({service:SERVICE,account})],'',{env:environment,captureStderr:true});
+        if(!vaultProbeConfirmsAbsence(probe))throw unavailable();
         return null;
       }
       if(verdict!=='found')throw unavailable();

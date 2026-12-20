@@ -234,7 +234,7 @@ def negotiate_screen_codecs(profile, sdp, environ=None):
     return effective
 
 
-def install_screen_h264_encoder(profile, qos=None, environ=None):
+def install_screen_h264_encoder(profile, qos=None, environ=None, hardware_scope=None):
     """Attach screen colour metadata, legal level and a real-time preset.
 
     aiortc 1.15 creates a libx264 context without copying these properties.
@@ -319,13 +319,13 @@ def install_screen_h264_encoder(profile, qos=None, environ=None):
                 self._screen_color = color
             yield from super()._encode_frame(frame, force_keyframe)
 
-    codecs.H264Encoder = ScreenH264Encoder
+    codecs.H264Encoder = ScreenH264Encoder if hardware_scope is None else hardware_scope.wrap(ScreenH264Encoder)
 
 
-def configure_video_bitrate(profile, qos=None, environ=None):
+def configure_video_bitrate(profile, qos=None, environ=None, hardware_scope=None):
     video_profile(profile)
     from aiortc.codecs import h264, vpx
-    install_screen_h264_encoder(profile, qos, environ)
+    install_screen_h264_encoder(profile, qos, environ, hardware_scope)
     initial, maximum = VIDEO_BITRATE_BUDGETS[profile]
     for codec in (h264, vpx):
         codec.DEFAULT_BITRATE = max(codec.MIN_BITRATE, initial)

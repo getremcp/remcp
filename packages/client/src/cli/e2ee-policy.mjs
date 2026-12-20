@@ -309,7 +309,7 @@ export async function describeLocalE2ee(config,{load=loadDeviceE2eeProfile}={}){
       available:false,transport:'unavailable',liveSessionVerified:false,
       vault:locked?'locked':'unknown',
       reason:locked
-        ? 'The owner OS keyring (Secret Service) is locked. Unlock the login keyring once; the agent waits and reconnects automatically without a restart.'
+        ? 'The owner OS keyring is unavailable or locked. Check the owner session and unlock the keyring if needed; the agent retries automatically without a restart.'
         :missing
           ? 'The stored encryption identity is missing from the OS vault. Inspect the vault before rotating; a rotation revokes every peer.'
           :pairing

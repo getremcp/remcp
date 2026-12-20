@@ -3,17 +3,18 @@
   "protocol": "remcp-media-stdio-v1",
   "files": {
     "capture_options.py": "658a20a4e97d14ec6e20fecff03ec49eca6121627e8a338cc6cd2607ec5a0c53",
-    "gst_frames.py": "e2c1ee3ae6eba92c98d3651e7faf93515fec9b8cb6aa1fbfa478a980750a4078",
+    "gst_frames.py": "2e1a140fb89e3efadc89a22184f4d1b604bcc940ca1dbd28814155161f50493c",
     "native_platform_capture.py": "5ba752bc5b995e47ff47e5fdd26ef7233402143c7c5d1b1c8d92fe392fb77cec",
     "portal_capture.py": "b4d755ae5f0d78d2248c8d7d0512a977a042db9c32a21c15f5bf15b588dc2f9e",
     "portal_token_store.py": "0997e2f7b971b6f95c3660be647c2256b6b1bbb6a4c743d1e69b170b17bf2b9e",
-    "video_profiles.py": "f20547aa9c06ac22afcb157dedd67d1d35aa0ae52bb54a63416f9d79fef15f9a",
+    "video_profiles.py": "976056662fe0843e5c72dec1fbc61364fa251774003d8597262b892bd9ec4440",
+    "vaapi_encoder.py": "1e69b8c647352d4fe3ee3dcb3f1302a46f219529ce0eeb648f4de63561ef8401",
     "xorg_capture.py": "4dc6c4e4f0b361bb10ea7147536109af99ae535eaf1318205b20eadd2d533579",
     "session_lease.py": "e77095eaca656cc37a17660de8f9484453ab17e56b160155dfd76503346d2f23",
     "synthetic_track.py": "7e5025c655c287b220fb70613b59ef50c9f076bea36a46a7690f3ddb719c1363",
     "windows_native_mutex.py": "c5e9fee1c65a6d1b8865a0a87869840994ef38e64083c23c5f66200946e5e7b1",
     "windows_parent_watch.py": "8a27402ca7ff167b9af400cf75f0a3fd5b43450bc3aaca291f0ea8ba3c0275a1",
-    "worker_stdio.py": "aeb172531d0fb910f7a38d00c9f8b87eed3ec50e46936976e10779a1fcc7ea19",
+    "worker_stdio.py": "e1406ca394658250979537b45c43370bb0e4e94c2158091908c5fb09933cbd71",
     "install_probe.py": "bb14bf797a5d5c36c8f75552f2cb91d5cb8fd5e1426601c90ae898152090c905",
     "requirements.lock": "76cfcc52bbf4d9ecbee71fdf04261ad6ade7c70ddcff11d1b0f027410b2dc3d5"
   }

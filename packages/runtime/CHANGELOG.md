@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.311 — 2026-12-17
+
+- Add the opt-in Linux portal VAAPI H.264 encoder for the 1080p ultra profile, bounded capture preparation, and one-way software fallback on sustained encoding latency or hardware unavailability.
+- Recheck active capture permission and discard stale prepared frames; verify capture cleanup before acknowledging Stop. Preserve source-only packaging, software defaults and existing security gates.
+- Mark a late directory enumeration as incomplete when the traversal budget expires after native readdir settles, instead of reporting an empty directory.
+- Local synthetic evidence is not proof of sustained 60 FPS display, real portal capture or WAN readiness.
+
 ## 0.2.310 — 2026-12-16
 
 - Bound directory and bulk-file traversal, reuse admitted directory descriptors on Linux, and read unrestricted Windows file metadata without opening exclusively locked contents.

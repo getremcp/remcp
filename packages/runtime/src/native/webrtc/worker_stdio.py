@@ -385,7 +385,7 @@ class ScreenWorker:
                                                  capture_size=capture_size)
                 self.bridge.start()
                 track = GstVideoTrack(self.bridge)
-            configure_video_bitrate(self.video_profile, getattr(track, "qos", None))
+            configure_video_bitrate(self.video_profile, getattr(track, "qos", None), hardware_scope=self.bridge.hardware_encoder_scope(self.video_profile, lambda: self.current(sid)) if self.source == "portal" and os.environ.get("REMCP_WEBRTC_VAAPI") == "1" else None)
             sender = pc.addTrack(track)
             if hasattr(track, "qos"): track.qos.sender = sender
             description = await pc.createAnswer()

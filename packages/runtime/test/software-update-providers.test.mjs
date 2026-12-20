@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {inspectLinuxSoftwareUpdates} from '../src/tools/linux-software-updates.mjs';
 import {parseBrewUpdates,parseWindowsUpdates,parseWingetUpdates,parseAppleUpdates,parseFirmwareUpdates,parseDebianSecurity,debianSuite,windowsUpdateScript,softwareUpdateAvailable,inspectSoftwareUpdates} from '../src/tools/software-update-providers.mjs';
 test('Homebrew uses explicit installed and current versions without declaring complete coverage',()=>{
  const r=parseBrewUpdates(JSON.stringify({formulae:[{name:'example',installed_versions:['1.0'],current_version:'1.1'}],casks:[]}));
@@ -54,7 +55,11 @@ test('Linux read-only checks are enabled by default, explicit fixed arguments an
  assert.equal(calls.length,0);
  const report=await inspectSoftwareUpdates('drivers',{enabled:true,platform:'linux',exists:()=>true,run});
  assert.equal(report.source,'fwupd');assert.equal(report.devicesAssessed,0);assert.deepEqual(calls[0].args,['get-devices','--json']);
- const security=await inspectSoftwareUpdates('security',{enabled:true,platform:'linux',exists:()=>true,read:()=> 'ID=ubuntu\nVERSION_CODENAME=resolute',run});
+ // Keep the Linux provider real but isolate the simulated Ubuntu inventory
+ // from the host's actual APT lists and dpkg cache.
+ const linux=(category,options)=>inspectLinuxSoftwareUpdates(category,{...options,
+  readApt:async()=>({updates:[]}),readDpkg:async()=>new Map()});
+ const security=await inspectSoftwareUpdates('security',{enabled:true,platform:'linux',exists:()=>true,read:()=> 'ID=ubuntu\nVERSION_CODENAME=resolute',run,linux});
  assert.equal(security.available,false);assert.equal(security.unavailableReason,'ubuntu_security_metadata_unavailable');
  const controller=new AbortController();controller.abort();
  await assert.rejects(inspectSoftwareUpdates('drivers',{enabled:true,platform:'linux',exists:()=>true,run,signal:controller.signal}));
