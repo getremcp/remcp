@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.311 — 2026-12-17
+## 0.2.312 — 2026-12-20
 
 - Add the opt-in Linux portal VAAPI H.264 encoder for the 1080p ultra profile, bounded capture preparation, and one-way software fallback on sustained encoding latency or hardware unavailability.
 - Recheck active capture permission and discard stale prepared frames; verify capture cleanup before acknowledging Stop. Preserve source-only packaging, software defaults and existing security gates.

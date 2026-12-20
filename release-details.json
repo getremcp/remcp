@@ -1,5 +1,5 @@
 {
-  "version": "0.2.311",
+  "version": "0.2.312",
   "title": "Opt-in Linux screen encoding, safer remote control and workspace fixes.",
   "changes": [
     "Add a consent-scoped, explicitly enabled Linux portal VAAPI H.264 path for the full-HD ultra profile, with software encoding retained as the default.",
