@@ -87,3 +87,8 @@ cb56569001c94bc607a42117126c9d93f44be7e5:test/gateway-agent-failover-native.test
 # Reviewed historical false positive: adjacent public coturn flag and numeric nonce lifetime.
 # Exact original commit, file, rule and line only; no credential in the reported span.
 db152d779e728ceb1b8ed444b3f53a4f5961aa13:deploy/scripts/turn-tls-promotion-contract.mjs:generic-api-key:36
+
+# Deterministic synthetic Stripe webhook fixture in subscription entitlement
+# unit tests (PR #3762). The value is a nonfunctional test placeholder, not a
+# credential; suppress only this exact historical commit/path/rule/line.
+c4d4fbef480e7fd414ec9db0c95bf6bd1eddee98:test/subscription-entitlements.test.mjs:generic-api-key:15

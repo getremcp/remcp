@@ -193,6 +193,47 @@ test('trusted HPKE peer is forwarded for desktop input, never taken from caller 
  assert.equal(received.length,2);
 });
 
+test('sealed status ICE is desktop-authorized, strips its agent-only argument and merges inside the reply',async()=>{
+ let captured,fetched=0,request;
+ const result=await callAgentRuntimeTool({
+  mcp:{callTool:async params=>{captured=params;
+   return {content:[{type:'text',text:JSON.stringify({ok:true})}]};}},
+  params:{name:'desktop_webrtc_status',arguments:{include_ice:true}},
+  serverUrl:'https://remcp.site',deviceToken:'fixture-token',encrypted:true,
+  encryptedPeer:'a'.repeat(64),options:{desktopIce:true},
+  fetchFn:async(url,options)=>{fetched++;request={url:String(url),...options};
+   return Response.json(config());}});
+ assert.deepEqual(JSON.parse(result.content[0].text),{ok:true,ice:config()});
+ assert.deepEqual(captured.arguments,{});
+ assert.equal(fetched,1);
+ assert.equal(request.url,'https://remcp.site/api/agent-webrtc/native-ice');
+ assert.equal(request.headers.Authorization,'Bearer fixture-token');
+ const body=JSON.parse(request.body);
+ assert.match(body.session_id,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+ assert.equal(body.encrypted,true);
+});
+test('status ICE without a desktop grant is refused before runtime or TURN',async()=>{
+ let calls=0,fetched=0;
+ await assert.rejects(callAgentRuntimeTool({
+  mcp:{callTool:async()=>{calls++;}},
+  params:{name:'desktop_webrtc_status',arguments:{include_ice:true}},
+  encrypted:true,encryptedPeer:'a'.repeat(64),options:{desktopIce:false},
+  fetchFn:async()=>{fetched++;return Response.json(config());},
+ }),/desktop_ice_not_authorized/);
+ assert.equal(calls,0);assert.equal(fetched,0);
+});
+test('plaintext status cannot turn an agent-only argument into a TURN allocation',async()=>{
+ let captured,fetched=0;
+ await callAgentRuntimeTool({
+  mcp:{callTool:async params=>{captured=params;}},
+  params:{name:'desktop_webrtc_status',arguments:{include_ice:true}},
+  fetchFn:async()=>{fetched++;return Response.json(config());},
+ });
+ assert.equal(fetched,0);
+ assert.deepEqual(captured.arguments,{include_ice:true},
+  'plaintext caller arguments are left for the runtime schema to reject');
+});
+
 test('encrypted desktop admission requires explicit peer-binding capability before any side effect',async()=>{
  const peer='a'.repeat(64);
  for(const capability of [undefined,{}, {experimental:{}},

@@ -37,6 +37,20 @@ const validDesktopScope=value=>value===undefined||Boolean(value&&typeof value===
   typeof value.input==='boolean'&&typeof value.clipboard==='boolean');
 const desktopInputAllowed=peer=>peer.desktopScope?.input!==false;
 const desktopClipboardAllowed=peer=>desktopInputAllowed(peer)&&peer.desktopScope?.clipboard!==false;
+// A desktop grant (view or control) authorizes the same screen offer. The
+// browser may then request ICE inside HPKE; the relay never issues or sees it.
+const desktopViewer=peer=>peer.mode==='control'&&
+  (!Array.isArray(peer.tools)||peer.tools.includes('desktop_webrtc_offer'));
+// Advertise the sealed-ICE argument only to a peer that may actually use it.
+// This is an authenticated capability signal, not a relay-controlled flag.
+const sealedIceCapability=tool=>{
+  if(tool?.name!=='desktop_webrtc_status'||!tool.inputSchema||
+      typeof tool.inputSchema!=='object'||Array.isArray(tool.inputSchema))return tool;
+  return {...tool,inputSchema:{...tool.inputSchema,properties:{
+    ...(tool.inputSchema.properties||{}),
+    include_ice:{type:'boolean',description:'Request short-lived relay ICE credentials inside this authenticated encrypted response.'},
+  }}};
+};
 // Encrypted terminal tools are permitted only by a distinct owner-local grant
 // whose allowlist is exactly the fixed terminal toolset. Desktop and files
 // grants can never reach these tools, even when a catalog advertises them.
@@ -176,7 +190,8 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       // never added to the relay-visible identity descriptor.
       return {...catalog,tools,filesScope:{mode:peer.mode,root:peer.fileRoot,tools:[...peer.tools]}};
     }
-    if(request.method==='tools/list')return {...catalog,tools};
+    if(request.method==='tools/list')return {...catalog,
+      tools:desktopViewer(peer)?tools.map(sealedIceCapability):tools};
     if(request.method!=='tools/call'||typeof request.params?.name!=='string'||
         !tools.some(tool=>tool.name===request.params.name))throw new Error('tool_not_authorized');
     // Desktop scope is enforced on the arguments, not only on the catalog.
@@ -186,6 +201,9 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       const name=request.params.name,args=request.params.arguments;
       if(name==='desktop_webrtc_offer'&&args&&typeof args==='object'&&args.input_control===true&&
           !desktopInputAllowed(peer))throw new Error('desktop_input_not_authorized');
+      if(name==='desktop_webrtc_status'&&args&&typeof args==='object'&&
+          args.include_ice===true&&!desktopViewer(peer))
+        throw new Error('desktop_ice_not_authorized');
       if(name==='desktop_webrtc_control'){
         if(!desktopInputAllowed(peer))throw new Error('desktop_input_not_authorized');
         const input=args?.input;
@@ -201,7 +219,13 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
     const budget=options();
     // Windows reads must never route through the ordinary agent runtime or
     // its generic invocation hook, even when both runtimes are available.
-    const result=await (peer.mode===WINDOWS_FILE_READ_MODE?mcp.callTool(params,budget):invokeRuntimeTool?invokeRuntimeTool(mcp,params,budget,peer.fingerprint):mcp.callTool(params,budget));
+    // The desktop-ICE authorization marker travels inside the runtime
+    // options (stripped before dispatch) so the public client forwarding
+    // lambda does not need a new parameter.
+    const runtimeBudget=desktopViewer(peer)?{...budget,desktopIce:true}:budget;
+    const result=await (peer.mode===WINDOWS_FILE_READ_MODE?mcp.callTool(params,budget):invokeRuntimeTool
+      ?invokeRuntimeTool(mcp,params,runtimeBudget,peer.fingerprint)
+      :mcp.callTool(params,budget));
     deadlineSignal.throwIfAborted();
     remaining();
     return result;

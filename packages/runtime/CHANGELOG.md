@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.313 — 2026-12-21
+
+- Seal browser WebRTC ICE/TURN configuration inside HPKE. `desktop_webrtc_status` advertises the agent-only `include_ice` capability solely to an owner-approved desktop peer; the paired device requests short-lived TURN credentials with its own bearer token, validates the fixed first-party ICE contract and merges the configuration into the sealed status reply.
+- Encrypted desktop adapters consume sealed ICE when advertised, fail closed instead of downgrading to plaintext ICE allocation on sealed-path errors, and keep the existing HTTPS allocation path for older devices.
+
 ## 0.2.312 — 2026-12-20
 
 - Add the opt-in Linux portal VAAPI H.264 encoder for the 1080p ultra profile, bounded capture preparation, and one-way software fallback on sustained encoding latency or hardware unavailability.
