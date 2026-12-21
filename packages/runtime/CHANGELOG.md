@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.314 — 2026-12-21
+
+- Version alignment with ReMCP 0.2.314. macOS E2EE Keychain hardening, Linux installer PATH and console QR fixes are in the client package and installer entries; runtime source behavior is unchanged.
+
 ## 0.2.313 — 2026-12-21
 
 - Seal browser WebRTC ICE/TURN configuration inside HPKE. `desktop_webrtc_status` advertises the agent-only `include_ice` capability solely to an owner-approved desktop peer; the paired device requests short-lived TURN credentials with its own bearer token, validates the fixed first-party ICE contract and merges the configuration into the sealed status reply.

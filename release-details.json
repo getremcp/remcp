@@ -1,10 +1,9 @@
 {
-  "version": "0.2.313",
-  "title": "Encrypted WebRTC ICE, durable AI chat threads and workspace fixes.",
+  "version": "0.2.314",
+  "title": "Hardened macOS Keychain storage, reliable Linux installer PATH and console QR.",
   "changes": [
-    "Seal browser WebRTC ICE/TURN allocation inside HPKE for encrypted desktop sessions. Only an owner-approved desktop viewer is offered include_ice; the paired device requests short-lived TURN credentials with its own bearer token, validates the fixed first-party ICE contract and merges the result into the sealed status reply. Workspace and Review51 encrypted adapters use sealed ICE whenever the authenticated catalog advertises it and never fall back to plaintext allocation on sealed-path failure; older devices keep the authenticated HTTPS path.",
-    "Add opt-in durable AI chat threads behind a server flag: owner-scoped thread list, cursor pagination, rename, archive and confirmed delete with documented inactive and archived retention. The cabinet hides the feature when disabled, never uploads existing browser chats automatically, and persists only user/assistant display text with provider and model labels.",
-    "Unify subscription entitlements for billing status and hosted AI behind a single server-side plan and Price catalog so Pro and currency-variant subscribers are admitted consistently, while trialing, past-due, unpaid, canceled and held subscriptions grant nothing.",
-    "Keep the AI workspace chat composer, history popover and page within short viewports from 320px to 1920px wide, and clear a stale older-page loading flag when reopening the active thread."
+    "Harden the macOS E2EE Keychain vault: read ciphertext through a bounded descriptor with strict encoding checks, revalidate ciphertext identity after Keychain access, stage replacements through checked temporary files, and bind vault removal to the inspected ciphertext so a mismatch preserves the replacement. Keychain deletion remains irreversible and no atomic compare-and-unlink claim is made.",
+    "Make the Linux installer report CLI readiness from the actual command resolution: verify the managed shim, warn when another remcp shadows it on PATH, add ~/.local/bin idempotently to supported shell profiles without overwriting custom entries, and print a copyable absolute CLI path and PATH activation command for the already-running shell.",
+    "Render pairing QR codes on TERM=linux consoles with explicit ANSI background-only cells instead of Unicode block glyphs, keeping the four-module quiet zone, width checks, ECC fallback and manual URL/code path; raise installer header contrast by removing dim (SGR 2) styling in both installer entry points."
   ]
 }

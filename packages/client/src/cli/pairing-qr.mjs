@@ -1,4 +1,4 @@
-import { encode, renderUnicode, renderUnicodeCompact, renderSVG } from 'uqr';
+import { encode, renderUnicodeCompact, renderSVG } from 'uqr';
 
 const USER_CODE_PATTERN = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 
@@ -43,7 +43,7 @@ function formatTerminalQr(payload, output, env) {
       const rows = full ? matrix.size : Math.ceil(matrix.size / 2);
       if (width >= columns || rows + 3 > height) continue;
       const options = { ecc, border: 4 };
-      return full ? renderBackgroundQr(payload, options, env) : renderCompactQr(payload, options, matrix.size, env);
+      return full ? renderBackgroundQr(matrix, env) : renderCompactQr(payload, options, matrix.size, env);
     }
   }
   return null;
@@ -61,14 +61,14 @@ function needsBackgroundQr(env) {
     Boolean(locale && !/utf-?8/i.test(locale));
 }
 
-function renderBackgroundQr(payload, options, env) {
-  // uqr's renderANSI uses ideographic spaces. Two ASCII spaces are safer for
-  // legacy console fonts, ambiguous-width locales and Apple Terminal.
+function renderBackgroundQr(matrix, env) {
+  // Explicit two-space ANSI background cells work on legacy console fonts
+  // without relying on Unicode block glyphs or re-encoding the payload.
   const apple = env.TERM_PROGRAM === 'Apple_Terminal' && /256color/i.test(env.TERM || '');
   const blackChar = apple ? '\x1b[48;5;16m  ' : '\x1b[40m  ';
   const whiteChar = apple ? '\x1b[48;5;231m  ' : '\x1b[47m  ';
-  return renderUnicode(payload, { ...options, blackChar, whiteChar })
-    .split('\n').map(line => line + '\x1b[0m').join('\n');
+  return matrix.data.map(row =>
+    row.map(cell => cell ? blackChar : whiteChar).join('') + '\x1b[0m').join('\n');
 }
 
 function renderCompactQr(payload, options, size, env) {

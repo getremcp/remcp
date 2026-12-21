@@ -24,6 +24,18 @@ The service can still observe device identity/membership, routing, traffic timin
 
 On supported signed-in desktops, the paired agent attempts to create its OS-vault identity automatically. The first browser or AI-client enrollment still requires **explicit owner approval on that device**: compare the short code in the local native dialog with the independently computed browser/client code. No manual full-fingerprint copying is needed for this automatic path, and a successful encrypted tool proof is required before a device pin is saved. Existing approved clients reconnect without another trust prompt; revocation and unexpected key changes fail closed. The private identity is held by macOS Keychain, Windows CurrentUser DPAPI or Linux Secret Service. An established identity, or a first start with `requireE2ee:true`/`REMCP_REQUIRE_E2EE=1`, waits for the owner to unlock the OS vault instead of repeatedly restarting or silently downgrading. An unexpected pairing change or invalid policy fails closed even when E2EE is otherwise optional. Missing or changed identities cannot be replaced without deliberate rotation.
 
+The macOS Keychain wrapping key remains in the OS vault, with AES-GCM
+ciphertext in an owner-private directory. The client checks a bounded,
+non-symlink descriptor, exact metadata and pathname before decryption and
+rechecks the snapshot after the Keychain lookup. Writes verify their staged
+descriptor and the previous record before replacement. Removal checks the
+ciphertext pathname before and after OS item deletion; a changed path is
+preserved and cleanup reports failure. Detected changes fail closed. These
+checks complement the owner-local mutation lock; they are not an atomic
+compare-and-swap or compare-and-unlink against a noncooperating same-user
+process, an OS sandbox, or a rollback counter. Keychain deletion is not
+reversible. The v1 ciphertext format and Keychain account binding are retained.
+
 Linux GNOME uses Zenity for the local prompt; if Zenity is absent, KDE Plasma can use KDialog. A headless Linux host or an owner session without either dialog cannot automatically approve a new browser: use the owner-private local CLI, with a working Secret Service, instead. macOS and Windows likewise require an interactive owner session for first approval; unattended trust grants are never allowed. The published v0.2.265 agent supports automatic OS-backed device identity and native browser comparison where the owner session provides an available dialog and vault.
 
 ### Owner-selected automatic browser approval

@@ -132,3 +132,47 @@ test('unknown TTY dimensions and explicit plain mode fail closed', () => {
     assert.equal(formatPairingQr({server:origin,approvalUrl,userCode:code,output,env}),null);
   }
 });
+
+test('native Linux console prefers ECC M, uses L only when it fits, and fails closed otherwise', () => {
+  const parse = qr => qr.split('\n').map(line => {
+    assert.match(line, /^(?:\x1b\[(?:40|47)m  )+\x1b\[0m$/);
+    return [...line.matchAll(/\x1b\[(40|47)m  /g)].map(([, color]) => color === '40');
+  });
+  const render = (columns, rows) => formatPairingQr({ server: origin, approvalUrl, userCode: code,
+    output: { isTTY: true, columns, rows }, env: { TERM: 'linux', LC_ALL: 'C' } });
+  const m = encode(approvalUrl, { ecc: 'M', border: 4 });
+  const l = encode(approvalUrl, { ecc: 'L', border: 4 });
+  assert.ok(m.size > l.size);
+  const wide = parse(render(83, 48));
+  assert.deepEqual(wide, m.data);
+  assert.equal(wide[0].length, m.size);
+  const narrow = parse(render(82, 48));
+  assert.deepEqual(narrow, l.data);
+  assert.equal(narrow[0].length, l.size);
+  assert.deepEqual(parse(render(83, 43)), l.data);
+  assert.deepEqual(parse(render(75, 40)), l.data);
+  for (const [columns, rows] of [[74, 48], [83, 39], [82, 39], [66, 80], [0, 80]]) {
+    assert.equal(render(columns, rows), null, `${columns}x${rows}`);
+  }
+  for (let row = 0; row < 4; row++) {
+    assert.ok(l.data[row].every(cell => cell === false), 'four-module quiet zone top');
+    assert.ok(l.data[l.size - 1 - row].every(cell => cell === false), 'four-module quiet zone bottom');
+  }
+  for (const row of l.data) {
+    assert.ok(row.slice(0, 4).every(cell => cell === false), 'four-module quiet zone left');
+    assert.ok(row.slice(-4).every(cell => cell === false), 'four-module quiet zone right');
+  }
+});
+
+test('native Linux console keeps manual fallback with no color, plain mode or unknown dimensions', () => {
+  for (const [output, env] of [
+    [{ isTTY: false, columns: 170, rows: 48 }, { TERM: 'linux' }],
+    [{ isTTY: true, columns: 170, rows: 48 }, { TERM: 'linux', NO_COLOR: '1' }],
+    [{ isTTY: true, columns: 170, rows: 48 }, { TERM: 'linux', REMCP_INSTALL_PLAIN: '1' }],
+    [{ isTTY: true, columns: 170, rows: 48 }, { TERM: 'dumb' }],
+    [{ isTTY: true, columns: 170 }, { TERM: 'linux' }],
+    [{ isTTY: true, rows: 48 }, { TERM: 'linux' }],
+  ]) {
+    assert.equal(formatPairingQr({ server: origin, approvalUrl, userCode: code, output, env }), null);
+  }
+});
