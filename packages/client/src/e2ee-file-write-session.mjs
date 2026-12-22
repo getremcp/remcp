@@ -1,21 +1,18 @@
 // POSIX-only, non-enabled M3 write-session adapter for #3348.
-// Bridges the pure protocol validators to a synthetic-root staging/atomic-commit
-// implementation using Node built-ins. Nothing in the runtime imports it, no
-// route/tool/catalog is wired and no write grant is issued or enabled.
-// Limitations: version checks are application-level compare-before-replace, not
-// kernel CAS against arbitrary noncooperating local writers; receipts and op
-// idempotency live only in this process's memory; staging is a same-directory
-// temp file; this layer is neither encryption nor authorization by itself;
-// durable receipts/crash cleanup and Windows native atomic replace are not
-// implemented here. Completed writes are never rolled back; uncertain
-// post-publish states return outcome_unknown and require same-opId receipt lookup.
+// Bridges pure protocol validators to synthetic-root staging/atomic-commit with
+// Node built-ins; no runtime/catalog wiring or grant issuance. Limitations:
+// version checks are application-level compare-before-replace (not kernel CAS),
+// receipts/idempotency and crash cleanup are process-memory/filesystem best
+// effort, staging is a same-directory temp file, this is neither encryption nor
+// authorization, completed writes are never rolled back and uncertain outcomes
+// return outcome_unknown. Windows native atomic replace is not implemented here.
 import {
-  closeSync,constants,fchmodSync,fstatSync,fsyncSync,linkSync,lstatSync,openSync,readSync,
+  closeSync,constants,fchmodSync,fstatSync,fsyncSync,linkSync,lstatSync,openSync,readSync,readdirSync,
   realpathSync,renameSync,unlinkSync,writeSync,
 } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {exact,validDigest} from './cli/windows-file-read/contract.mjs';
 import {
   FILE_WRITE_MAX_BYTES,applyWriteChunk,assertWriteGrantUsable,createWriteReceiptStore,
@@ -23,10 +20,11 @@ import {
   validateWriteAbortRequest,validateWriteBeginRequest,validateWriteChunkRequest,
   validateWriteCommitRequest,writeReceipt,
 } from './e2ee-file-write-protocol.mjs';
-
 export const WRITE_ROOT_SNAPSHOT_VERSION=1;
-export const FILE_WRITE_TEMP_PREFIX='.remcp-write-';
+export const FILE_WRITE_TEMP_PREFIX='.remcp-upload-';
 export const FILE_WRITE_MAX_SESSIONS=4;
+export const STALE_WRITE_TEMP_AGE_MS=24*60*60*1000;
+const STALE_TEMP_NAME=/^\.remcp-upload-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
 const REFUSED='file_write_protocol_refused';
 const UNAVAILABLE='file_write_scope_unavailable';
 const IDEMPOTENCY='file_write_idempotency_conflict';
@@ -43,15 +41,12 @@ const rootDigest=(realPath,dev,ino,birthtimeNs)=>
   digest(JSON.stringify(['remcp-file-write-root-v1',realPath,dev,ino,birthtimeNs]));
 const canonicalRoot=value=>typeof value==='string'&&value.length>1&&value.length<=4096&&
   path.isAbsolute(value)&&!value.includes('\0')&&!value.endsWith(path.sep)&&path.resolve(value)===value;
-// The protocol's mtimeNs field is a JSON safe integer. Project stat's bigint
-// nanoseconds to whole microseconds (safe until ~2255) and bind content exactly
-// with SHA-256.
+// Project bigint mtime nanoseconds to a JSON-safe integer (microseconds).
 const projectMtimeNs=value=>{
   const projected=Number(value/1000n);
   if(!Number.isSafeInteger(projected)||projected<0)unavailable();
   return projected;
 };
-
 export function captureWriteRoot(root){
   if(!canonicalRoot(root))unavailable();
   let real,before,after;
@@ -181,9 +176,53 @@ function verifyTemp(session,totalBytes,contentSha256){
     String(info.ino)!==session.tempIno||info.size!==BigInt(totalBytes)||sha256!==contentSha256)unavailable();
   fsyncSync(session.fd);
 }
-
+const staleTempEligible=(st,{nowMs,minAgeMs,uid})=>{
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||(st.mode&0o777n)!==0o600n||
+    !Number.isSafeInteger(uid)||Number(st.uid)!==uid)return false;
+  const mtimeMs=Number(st.mtimeNs/1000000n);
+  return Number.isFinite(mtimeMs)&&nowMs-mtimeMs>=minAgeMs;
+};
+function sweepStaleDir(parent,depth,options,exclude,result){
+  let names;try{names=readdirSync(parent.anchor??parent.parentDir);}catch{return;}
+  for(const name of names.slice(0,4096)){
+    const entry=entryPath(parent,name);let st;
+    try{st=lstatSync(entry,{bigint:true});}catch{continue;}
+    if(st.isDirectory()&&!st.isSymbolicLink()){
+      if(depth>=8)continue;let fd=null;
+      try{fd=openSync(entry,DIR_FLAGS);const held=fstatSync(fd,{bigint:true});
+        if(held.isDirectory()&&held.dev===st.dev&&held.ino===st.ino)
+          sweepStaleDir({fd,parentDir:entry,anchor:process.platform==='linux'?`/proc/self/fd/${fd}`:null},
+            depth+1,options,exclude,result);
+      }catch{}finally{closeFd(fd);}continue;
+    }
+    if(!STALE_TEMP_NAME.test(name)||exclude?.has(name)||!staleTempEligible(st,options))continue;
+    let fd=null;
+    try{fd=openSync(entry,READ_FLAGS);const held=fstatSync(fd,{bigint:true});
+      if(!staleTempEligible(held,options)||held.dev!==st.dev||held.ino!==st.ino||
+        held.size!==st.size||held.mtimeNs!==st.mtimeNs)continue;
+      const again=lstatSync(entry,{bigint:true});
+      if(again.dev!==st.dev||again.ino!==st.ino||again.nlink!==1n)continue;
+      unlinkSync(entry);result.removed++;
+    }catch{}finally{closeFd(fd);}
+  }
+}
+// Remove only strict owner-private staging leftovers inside the approved root.
+export function cleanupStaleWriteTemps(approvedRoot,{
+  now=Date.now,staleTempAgeMs=STALE_WRITE_TEMP_AGE_MS,uid=process.getuid?.(),exclude,
+}={}){
+  let nowMs=now;try{if(typeof now==='function')nowMs=now();}catch{unavailable();}
+  if(!Number.isSafeInteger(nowMs)||nowMs<0||!Number.isSafeInteger(staleTempAgeMs)||
+    staleTempAgeMs<0||!Number.isSafeInteger(uid)||uid<0||
+    (exclude!==undefined&&!(exclude instanceof Set)))unavailable();
+  assertWriteRoot(approvedRoot);
+  const root=openParent(approvedRoot.realPath),result={removed:0};
+  try{sweepStaleDir(root,0,{nowMs,minAgeMs:staleTempAgeMs,uid},exclude,result);}
+  finally{closeFd(root.fd);}
+  return Object.freeze({removed:result.removed});
+}
 export function createFileWriteSessionManager({
   approvedRoot,grant,runtimeGeneration,now=Date.now,assertGrant,beforePublish,afterPublish,
+  staleTempAgeMs=STALE_WRITE_TEMP_AGE_MS,uid=process.getuid?.(),
 }={}){
   if(process.platform==='win32')unavailable();
   if(!validFileWriteGrant(grant))unavailable();
@@ -193,10 +232,14 @@ export function createFileWriteSessionManager({
   if(assertGrant!==undefined&&typeof assertGrant!=='function')unavailable();
   if(beforePublish!==undefined&&typeof beforePublish!=='function')unavailable();
   if(afterPublish!==undefined&&typeof afterPublish!=='function')unavailable();
+  if(!Number.isSafeInteger(staleTempAgeMs)||staleTempAgeMs<0||!Number.isSafeInteger(uid)||uid<0)unavailable();
   const clock=typeof now==='function'?now:()=>now;
   const currentTime=()=>{try{return clock();}catch{return Number.NaN;}};
   const sessions=new Map(),ops=new Map(),uploadToOp=new Map();
   const receipts=createWriteReceiptStore();
+  cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid});
+  const sweepStale=()=>cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid,
+    exclude:new Set([...sessions.values()].map(session=>path.basename(session.tempEntry)))});
   const denialError=reason=>{const error=new Error(UNAVAILABLE);error.reason=reason;return error;};
   function grantReason(){
     if(!validFileWriteGrant(grant))return 'grant_invalid';
@@ -267,6 +310,7 @@ export function createFileWriteSessionManager({
     const requestJson=JSON.stringify(request);
     const denied=authorityDenial({action:'begin',opId:request.opId});
     if(denied)unavailable();
+    sweepStale();
     const existing=ops.get(request.opId);
     if(existing){
       if(existing.requestJson!==requestJson)throw new Error(IDEMPOTENCY);
@@ -277,7 +321,7 @@ export function createFileWriteSessionManager({
     try{
       prepared=prepareTarget(approvedRoot,request.path);
       const uploadId=randomUUID();
-      const tempName=`${FILE_WRITE_TEMP_PREFIX}${uploadId}-${randomBytes(8).toString('hex')}.tmp`;
+      const tempName=`${FILE_WRITE_TEMP_PREFIX}${randomUUID()}.tmp`;
       tempEntry=entryPath(prepared.parent,tempName);
       fd=openSync(tempEntry,TEMP_FLAGS,0o600);
       fchmodSync(fd,0o600);
@@ -445,6 +489,9 @@ export function createFileWriteSessionManager({
     if(op&&op.state==='aborted'&&op.result)return op.result;
     return Object.freeze({status:'denied',reason:'session_unavailable'});
   }
-  function close(){for(const session of [...sessions.values()])cleanup(session);}
+  function close(){
+    for(const session of [...sessions.values()])cleanup(session);
+    try{cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid});}catch{}
+  }
   return Object.freeze({begin,chunk,commit,abort,close});
 }

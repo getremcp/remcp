@@ -333,9 +333,14 @@ export function formatE2eePressurePrometheus(sample) {
     ['# HELP '+name+' '+help,'# TYPE '+name+' '+type,name+' '+sample[key]].join('\n')
   ).join('\n')+'\n';
 }
-export async function manageE2eePolicy(action = 'status', flags = {}) {
+export async function manageE2eePolicy(action = 'status', flags = {}, positional = []) {
   const config = loadConfig(false) || {};
   const mode = String(action || 'status').toLowerCase();
+  if (['files-write-allow','files-write-status','files-write-off','files-write-revoke','files-write-remember'].includes(mode)) {
+    const { manageFilesWritePolicy } = await import('./e2ee-files-write.mjs');
+    await manageFilesWritePolicy(mode, flags, { positional });
+    return;
+  }
   if (['files-allow','files-off','files-status'].includes(mode)) {
     await manageFilesPolicy(mode,flags);
     return;
@@ -454,7 +459,7 @@ export async function manageE2eePolicy(action = 'status', flags = {}) {
     return;
   }
   if (!['require', 'on', 'off'].includes(mode))
-    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|terminal-allow|terminal-off|terminal-status|windows-files-trust|windows-files-revoke]');
+    throw new Error('Usage: remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|auto-approve-on|auto-approve-off|auto-approve-status|files-allow|files-off|files-status|files-write-allow|files-write-off|files-write-status|files-write-remember|files-write-revoke|desktop-allow|desktop-off|desktop-status|terminal-allow|terminal-off|terminal-status|windows-files-trust|windows-files-revoke]');
   const required = mode !== 'off';
   const restarted = setE2eeRequirement(config, required);
   if (required) {

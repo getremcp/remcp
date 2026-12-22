@@ -41,7 +41,7 @@ function parse(argv) {
   return { command, flags, positional };
 }
 function printHelp() {
-  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp dashboard-qr [--svg]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp device-trust [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|files-allow|files-off|files-status|desktop-allow|desktop-off|desktop-status|terminal-allow|terminal-off|terminal-status|windows-files-trust|windows-files-revoke|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
+  console.log(`ReMCP ${VERSION}\n\nCommands:\n  remcp connect [--no-qr]\n  remcp dashboard-qr [--svg]\n  remcp start\n  remcp status\n  remcp doctor\n  remcp update [--repair] [--no-restart]\n  remcp auto-update [status|on|off]\n  remcp device-trust [status|on|off]\n  remcp desktop [status|install --python <absolute path>|off]\n  remcp e2ee [init|rotate|status|pressure|require|off|trust|peers|revoke|requests|approve|files-allow|files-off|files-status|files-write-allow|files-write-off|files-write-status|files-write-remember|files-write-revoke|desktop-allow|desktop-off|desktop-status|terminal-allow|terminal-off|terminal-status|windows-files-trust|windows-files-revoke|client-init|client-pin|client-login]\n  remcp mcp --device <id> (encrypted stdio MCP for AI clients)\n  remcp install\n  remcp uninstall\n  remcp uninstall --purge\n  remcp telemetry [status|on|off]\n  remcp godmode [status|on|off]\n  remcp --version\n\nPairing commands are generated in the ReMCP workspace.\n\nUsage metrics are opt-out (tool names, timings, outcomes only, sent to your own ReMCP\naccount through the paired agent). Disable them at any time with: remcp telemetry off\n\nUnrestricted mode (remcp godmode on) lifts the access roots and the command guardrails for this\ncomputer only. The MCP configuration tool cannot enable it; protect remote terminal access.`);
 }
 // The running agent snapshots update policy at startup. A saved toggle alone does not
 // change its per-device polling schedule, so reload a managed service after a policy change.
@@ -294,7 +294,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'desktop') { await manageDesktopMedia(positional[0],flags); return; }
 
   if (command === 'e2ee') {
-    await manageE2eePolicy(positional[0], flags);
+    await manageE2eePolicy(positional[0], flags, positional);
     return;
   }
 
