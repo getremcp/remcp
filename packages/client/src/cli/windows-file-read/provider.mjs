@@ -7,7 +7,7 @@ import path from 'node:path';
 import {e2eeFingerprint} from '../../agent-e2ee-crypto.mjs';
 import {WINDOWS_FILE_MODE,WINDOWS_FILE_TOOLS,WINDOWS_FILE_MAX,WINDOWS_FILE_CHUNK,WINDOWS_FILE_LIST_MAX_ENTRIES,WINDOWS_FILE_LIST_MAX_SCANNED,exact,validDigest,validGrantId,validComponent as component,relativeValid,rootValid} from './contract.mjs';
 
-const sourceHash='8c18e767533853a11a77c63d0151fd27b0930965f9c13e56d0129b081b262cc3';
+const sourceHash='7c9e8d8d0dc88af1199a6401077a6496627eeeafe25334d742962d64ebcaa42a';
 const MAX=WINDOWS_FILE_MAX,CHUNK=WINDOWS_FILE_CHUNK;
 const deny=()=>{throw Error('windows_file_scope_refused');};
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -31,7 +31,7 @@ try {
  $init=[Console]::ReadLine()|ConvertFrom-Json
  $src=[Convert]::FromBase64String($init.source)
  $h=[Security.Cryptography.SHA256]::Create();try{$sha=([BitConverter]::ToString($h.ComputeHash($src))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()}
- if($sha -cne '8c18e767533853a11a77c63d0151fd27b0930965f9c13e56d0129b081b262cc3'){throw 'integrity'}
+ if($sha -cne '7c9e8d8d0dc88af1199a6401077a6496627eeeafe25334d742962d64ebcaa42a'){throw 'integrity'}
  Add-Type -TypeDefinition ([Text.UTF8Encoding]::new($false,$true).GetString($src)) -Language CSharp -ErrorAction Stop
  [Console]::WriteLine('{"ready":true}')
  while($null -ne ($line=[Console]::ReadLine())) {

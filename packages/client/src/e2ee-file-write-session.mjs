@@ -1,11 +1,6 @@
-// POSIX-only, non-enabled M3 write-session adapter for #3348.
-// Bridges pure protocol validators to synthetic-root staging/atomic-commit with
-// Node built-ins; no runtime/catalog wiring or grant issuance. Limitations:
-// version checks are application-level compare-before-replace (not kernel CAS),
-// receipts/idempotency and crash cleanup are process-memory/filesystem best
-// effort, staging is a same-directory temp file, this is neither encryption nor
-// authorization, completed writes are never rolled back and uncertain outcomes
-// return outcome_unknown. Windows native atomic replace is not implemented here.
+// POSIX-only, experimental M3 write-session adapter for #3348 (default-off, no
+// runtime/catalog wiring). Version checks are application-level, not kernel CAS;
+// completed writes are never rolled back; Windows native replace is unimplemented.
 import {
   closeSync,constants,fchmodSync,fstatSync,fsyncSync,linkSync,lstatSync,openSync,readSync,readdirSync,
   realpathSync,renameSync,unlinkSync,writeSync,
@@ -20,6 +15,7 @@ import {
   validateWriteAbortRequest,validateWriteBeginRequest,validateWriteChunkRequest,
   validateWriteCommitRequest,writeReceipt,
 } from './e2ee-file-write-protocol.mjs';
+import {createDurableWriteReceiptStore} from './e2ee-file-write-receipts.mjs';
 export const WRITE_ROOT_SNAPSHOT_VERSION=1;
 export const FILE_WRITE_TEMP_PREFIX='.remcp-upload-';
 export const FILE_WRITE_MAX_SESSIONS=4;
@@ -42,11 +38,8 @@ const rootDigest=(realPath,dev,ino,birthtimeNs)=>
 const canonicalRoot=value=>typeof value==='string'&&value.length>1&&value.length<=4096&&
   path.isAbsolute(value)&&!value.includes('\0')&&!value.endsWith(path.sep)&&path.resolve(value)===value;
 // Project bigint mtime nanoseconds to a JSON-safe integer (microseconds).
-const projectMtimeNs=value=>{
-  const projected=Number(value/1000n);
-  if(!Number.isSafeInteger(projected)||projected<0)unavailable();
-  return projected;
-};
+const projectMtimeNs=value=>{const projected=Number(value/1000n);
+  if(!Number.isSafeInteger(projected)||projected<0)unavailable();return projected;};
 export function captureWriteRoot(root){
   if(!canonicalRoot(root))unavailable();
   let real,before,after;
@@ -220,9 +213,14 @@ export function cleanupStaleWriteTemps(approvedRoot,{
   finally{closeFd(root.fd);}
   return Object.freeze({removed:result.removed});
 }
+function durableReceiptsFor(receiptStore,receiptDirectory,clock){
+  if(receiptStore!==undefined&&receiptDirectory!==undefined)unavailable();
+  if(receiptStore!==undefined){if(!receiptStore||typeof receiptStore.get!=='function'||typeof receiptStore.record!=='function')unavailable();return receiptStore;}
+  if(receiptDirectory===undefined)return null;
+  try{return createDurableWriteReceiptStore({directory:receiptDirectory,now:clock});}catch{unavailable();}}
 export function createFileWriteSessionManager({
   approvedRoot,grant,runtimeGeneration,now=Date.now,assertGrant,beforePublish,afterPublish,
-  staleTempAgeMs=STALE_WRITE_TEMP_AGE_MS,uid=process.getuid?.(),
+  staleTempAgeMs=STALE_WRITE_TEMP_AGE_MS,uid=process.getuid?.(),receiptStore,receiptDirectory,
 }={}){
   if(process.platform==='win32')unavailable();
   if(!validFileWriteGrant(grant))unavailable();
@@ -237,6 +235,12 @@ export function createFileWriteSessionManager({
   const currentTime=()=>{try{return clock();}catch{return Number.NaN;}};
   const sessions=new Map(),ops=new Map(),uploadToOp=new Map();
   const receipts=createWriteReceiptStore();
+  const durableReceipts=durableReceiptsFor(receiptStore,receiptDirectory,clock);
+  function persistReceipt(receipt){
+    if(durableReceipts){let saved;try{saved=durableReceipts.record(receipt);}catch{unavailable();}
+      if(JSON.stringify(saved)!==JSON.stringify(receipt))unavailable();}
+    return receipts.record(receipt);}
+  const durableGet=opId=>{if(!durableReceipts)return null;try{return durableReceipts.get(opId);}catch{unavailable();}};
   cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid});
   const sweepStale=()=>cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid,
     exclude:new Set([...sessions.values()].map(session=>path.basename(session.tempEntry)))});
@@ -271,19 +275,10 @@ export function createFileWriteSessionManager({
     }
     if(session.parent){closeFd(session.parent.fd);session.parent.fd=null;}
   }
-  function finishCommitted(op,version){
-    const receipt=writeReceipt({opId:op.opId,status:'committed',version});
-    receipts.record(receipt);
-    op.state='committed';op.result=receipt;
-    return receipt;
-  }
-  function finishOutcome(op,status,extra){
-    const receipt=writeReceipt({opId:op.opId,status});
-    receipts.record(receipt);
-    const result=Object.freeze({...receipt,...extra});
-    op.state=status;op.result=result;
-    return result;
-  }
+  function finishCommitted(op,version){const receipt=persistReceipt(writeReceipt({opId:op.opId,status:'committed',version}));
+    op.state='committed';op.result=receipt;return receipt;}
+  function finishOutcome(op,status,extra){const receipt=persistReceipt(writeReceipt({opId:op.opId,status}));
+    const result=Object.freeze({...receipt,...extra});op.state=status;op.result=result;return result;}
   function finishPrePublish(session,op,commitJson,outcome){
     cleanup(session);
     op.commitJson=commitJson;
@@ -316,6 +311,7 @@ export function createFileWriteSessionManager({
       if(existing.requestJson!==requestJson)throw new Error(IDEMPOTENCY);
       return existing.beginResult;
     }
+    const persisted=durableGet(request.opId);if(persisted)return persisted;
     if(sessions.size>=FILE_WRITE_MAX_SESSIONS)unavailable();
     let prepared=null,fd=null,tempEntry=null;
     try{
@@ -489,9 +485,8 @@ export function createFileWriteSessionManager({
     if(op&&op.state==='aborted'&&op.result)return op.result;
     return Object.freeze({status:'denied',reason:'session_unavailable'});
   }
-  function close(){
-    for(const session of [...sessions.values()])cleanup(session);
-    try{cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid});}catch{}
-  }
-  return Object.freeze({begin,chunk,commit,abort,close});
+  function close(){for(const session of [...sessions.values()])cleanup(session);
+    try{cleanupStaleWriteTemps(approvedRoot,{now:clock,staleTempAgeMs,uid});}catch{}}
+  function getReceipt(opId){return durableGet(opId)??receipts.get(opId);}
+  return Object.freeze({begin,chunk,commit,abort,close,getReceipt});
 }

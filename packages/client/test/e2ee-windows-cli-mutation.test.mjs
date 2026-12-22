@@ -9,7 +9,7 @@ import {manageE2eePeer,initializeDeviceE2ee,e2eePairingBinding} from '../src/cli
 import {verifyPackagedWindowsSource,openPersistedWindowsFileAccess} from '../src/cli/windows-file-read/provider.mjs';
 const config={deviceId:'windows-mutation-qa',deviceToken:'fixture-token',serverUrl:'https://example.invalid'};
 test('source-only native asset is bounded and pinned in package',()=>{
- const bytes=verifyPackagedWindowsSource();assert.equal(bytes.length,13110);assert.equal(createHash('sha256').update(bytes).digest('hex'),'8c18e767533853a11a77c63d0151fd27b0930965f9c13e56d0129b081b262cc3');
+ const bytes=verifyPackagedWindowsSource();assert.equal(bytes.length,13751);assert.equal(createHash('sha256').update(bytes).digest('hex'),'7c9e8d8d0dc88af1199a6401077a6496627eeeafe25334d742962d64ebcaa42a');
 });
 test('persisted adapter rejects absent proof, grant and authority before native startup',async()=>{
  const device=await createE2eeIdentity();const options={identity:device,deviceId:config.deviceId,pairing:e2eePairingBinding(config)};
