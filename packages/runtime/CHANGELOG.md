@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.319 — 2026-12-22
+
+- Version alignment with ReMCP 0.2.319. Backend durable chat-thread PostgreSQL constraint fix and QA regression hardening; runtime native WebRTC DTLS compatibility is unchanged from 0.2.318. No MCP tool catalog change.
+
 ## 0.2.318 — 2026-12-22
 
 - Version alignment with ReMCP 0.2.318. Native WebRTC worker DTLS handshake compatibility for OpenSSL 4 post-quantum ClientHello records; no MCP tool catalog change.

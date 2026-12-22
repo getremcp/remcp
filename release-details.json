@@ -1,8 +1,9 @@
 {
-  "version": "0.2.318",
-  "title": "OpenSSL 4 post-quantum DTLS handshake compatibility for native WebRTC.",
+  "version": "0.2.319",
+  "title": "Durable AI chat threads PostgreSQL fix and regression hardening.",
   "changes": [
-    "Keep large OpenSSL 4.x post-quantum DTLS handshake records intact in the native WebRTC worker: aiortc 1.15 read only 1500 bytes from the DTLS memory BIO, truncating 1656-byte ClientHello records so ICE completed while DTLS never connected. The reviewed compatibility reads up to one full DTLS record (16384 bytes) while preserving transmit byte/packet counters and fails closed on an unknown library layout. The shared QA TURN/TLS verifier uses the same compatibility for real multi-host proof.",
-    "Verified on independent ASUS Linux NAT and Hetzner backend hosts through the Edge dedicated TURN/TLS canary in a bounded temporary firewall window: both peers nominated relay transport over TLS, decoded six synthetic 160x90 frames, completed Stop acknowledgements and rolled back every temporary firewall/canary rule. No public TLS ICE advertisement, OS capture consent or native Stop broker claim is made."
+    "Fixed the durable chat-thread message CHECK constraint: PostgreSQL raises SQLSTATE 54000 for chr(0) evaluation on every message insert, preventing message appends. The schema/bootstrap and operator migration now keep the bounded length checks only (PostgreSQL text cannot contain NUL; application validation retains its NUL guard), and re-running the migration drops and recreates the named constraint to repair existing databases. Added a real-PostgreSQL migration/repair regression test.",
+    "Hardened cabinet and WebRTC/E2EE QA coverage: updated stale hosted/manual-MCP chat, session, capture cursor and receiver-stats browser/Python tests, added durable-thread opt-in/owner-bound coverage, and aligned the 390px history popover interaction.",
+    "Production chat-thread append was repaired out-of-band with a fresh verified backup; live hosted chat and thread CRUD were re-verified after the repair."
   ]
 }
