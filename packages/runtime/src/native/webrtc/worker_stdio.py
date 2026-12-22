@@ -305,7 +305,7 @@ class ScreenWorker:
         directions = [line for line in lines if line in ("a=recvonly", "a=sendonly", "a=sendrecv", "a=inactive")]
         if (lines[0] != "v=0" or "\r" in "".join(lines) or len(media) != 1
                 or len(media[0]) < 4 or media[0][0] != "m=video" or media[0][2] != "UDP/TLS/RTP/SAVPF"
-                or directions != ["a=recvonly"] or not any(re.fullmatch(r"a=fingerprint:sha-256 (?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}", line) for line in lines)
+                or directions != ["a=recvonly"] or len({line.lower() for line in lines if line.startswith("a=fingerprint:")}) != 1 or not any(re.fullmatch(r"a=fingerprint:sha-256 (?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}", line) for line in lines)
                 or not all(any(line.startswith(prefix) and len(line) > len(prefix) for line in lines) for prefix in ("a=ice-ufrag:", "a=ice-pwd:"))):
             raise ValueError("view_only_video_required")
         if profile is not None:

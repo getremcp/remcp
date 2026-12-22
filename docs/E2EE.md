@@ -416,6 +416,15 @@ A source audit of this revision confirms the following, and no more:
   input and heartbeat travel as opaque HPKE tool payloads from the enrolled
   browser key to the device key. The relay sees ciphertext, routing and packet
   sizes.
+- **DTLS-SRTP fingerprint binding:** the SDP direction, media protocol and
+  DTLS certificate fingerprint are authenticated with the SDP inside the
+  HPKE envelope bound to the pinned browser/device keys, call and session.
+  Both browser and native worker require a single unambiguous well-formed
+  SHA-256 fingerprint value; missing, malformed, unsupported or conflicting
+  fingerprint attributes and non-DTLS-SRTP `RTP/AVP` media fail closed before
+  negotiation or native capture. A relay or another enrolled peer cannot
+  alter or substitute the sealed SDP/fingerprint; recovery Stop remains
+  available.
 - **Media transport:** WebRTC video is protected by DTLS-SRTP between the
   browser and the device worker. A TURN server relays media packets and learns
   peer IP addresses and traffic volume, but receives ciphertext. TURN

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.320 — 2026-12-22
+
+- Version alignment with ReMCP 0.2.320: DTLS-SRTP fingerprint binding and strict SDP validation in browser adapters and native worker; signed Linux native Stop broker package/host integration tooling. No MCP tool catalog change.
+
 ## 0.2.319 — 2026-12-22
 
 - Version alignment with ReMCP 0.2.319. Backend durable chat-thread PostgreSQL constraint fix and QA regression hardening; runtime native WebRTC DTLS compatibility is unchanged from 0.2.318. No MCP tool catalog change.

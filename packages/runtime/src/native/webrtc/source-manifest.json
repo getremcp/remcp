@@ -15,7 +15,7 @@
     "windows_native_mutex.py": "c5e9fee1c65a6d1b8865a0a87869840994ef38e64083c23c5f66200946e5e7b1",
     "windows_parent_watch.py": "8a27402ca7ff167b9af400cf75f0a3fd5b43450bc3aaca291f0ea8ba3c0275a1",
     "aiortc_dtls_compat.py": "255f36567d67e1370ebb58f2198d0cea629dcec27346423550510ae71c3a26f9",
-    "worker_stdio.py": "19143d43541c937f10a35a532bb57a78730f6d107bb3a0aea98a916bd28d0650",
+    "worker_stdio.py": "0d6f7bd2ca51bf0a9ee5fd45a458dec9c50109dab62e0a78900f5e05dbe1b8cf",
     "install_probe.py": "bb14bf797a5d5c36c8f75552f2cb91d5cb8fd5e1426601c90ae898152090c905",
     "requirements.lock": "76cfcc52bbf4d9ecbee71fdf04261ad6ade7c70ddcff11d1b0f027410b2dc3d5"
   }

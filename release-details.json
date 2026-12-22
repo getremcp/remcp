@@ -1,9 +1,8 @@
 {
-  "version": "0.2.319",
-  "title": "Durable AI chat threads PostgreSQL fix and regression hardening.",
+  "version": "0.2.320",
+  "title": "DTLS-SRTP fingerprint binding and signed native Stop broker package integration.",
   "changes": [
-    "Fixed the durable chat-thread message CHECK constraint: PostgreSQL raises SQLSTATE 54000 for chr(0) evaluation on every message insert, preventing message appends. The schema/bootstrap and operator migration now keep the bounded length checks only (PostgreSQL text cannot contain NUL; application validation retains its NUL guard), and re-running the migration drops and recreates the named constraint to repair existing databases. Added a real-PostgreSQL migration/repair regression test.",
-    "Hardened cabinet and WebRTC/E2EE QA coverage: updated stale hosted/manual-MCP chat, session, capture cursor and receiver-stats browser/Python tests, added durable-thread opt-in/owner-bound coverage, and aligned the 390px history popover interaction.",
-    "Production chat-thread append was repaired out-of-band with a fresh verified backup; live hosted chat and thread CRUD were re-verified after the repair."
+    "Bind DTLS-SRTP fingerprints to authenticated desktop SDP: strict SDP validation now requires exactly one unambiguous SHA-256 fingerprint and UDP/TLS/RTP/SAVPF video media in signaling, both encrypted-desktop browser adapters and the native worker before capture. Malformed, conflicting, extra or plaintext-RTP SDP is rejected fail-closed; browser adapters validate both offer before sending and answer before use while preserving confirmed Stop session identity. Added HPKE peer/session tamper regressions and Python worker SDP validation tests.",
+    "Add signed Linux native Stop broker package and host integration tooling: root broker service entrypoint, strict root-owned config loader, independently authenticated owner/Redis authority callback (v2 begin/finalize with peer credentials), systemd unit template, deterministic OpenSSH Ed25519 signed package build/sign/verify, and root-only immutable-release install/upgrade/rollback/verify flow. The service remains uninstalled until a host operator supplies the signing key, authority service and root installation; no capture or admission authority is granted by the package alone."
   ]
 }
