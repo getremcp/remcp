@@ -1,11 +1,8 @@
 {
-  "version": "0.2.317",
-  "title": "Native Windows confined-read hardening, durable M3 write receipts and neutral cabinet theme.",
+  "version": "0.2.318",
+  "title": "OpenSSL 4 post-quantum DTLS handshake compatibility for native WebRTC.",
   "changes": [
-    "Ship the Windows x64 confined-read native C# hardening after native QA: handle volume/attributes/file-ID rechecks including explicit reparse-tag zero checks, attribute verification around I/O, aligned reserved-name validation and updated reviewed source hash; Windows native PowerShell lifecycle and encrypted-grant QA completed green on real Windows x64.",
-    "Add durable M3 write-receipt persistence: owner-private JSONL journal with strict canonical receipt schema (opId/status/version only, no paths/content/secrets), O_EXCL/fsync, atomic oldest pruning, fail-closed handling of corrupt/partial/symlink/hardlink/non-private state, and optional receiptStore/receiptDirectory injection in the write-session manager so restarts return persisted receipts without re-executing writes; default in-memory behavior is unchanged and writes stay default-off experimental.",
-    "Project the durable receipt client module into the public package source contract and classifier.",
-    "Apply the neutral Review51-style cabinet palette and responsive workspace layout polish: readable light/dark neutral tokens, shared card/header sizing, responsive file actions and searchable hardware sensors.",
-    "Add an experimental owner-signed delegation-envelope prototype for #3474 M2 under experiments/owner-trust-proof (canonical P-256 ES256 envelope, independently expected fields, pinned-anchor verification, bounded replay/revocation/policy-revision fence); non-production, independent crypto review still required."
+    "Keep large OpenSSL 4.x post-quantum DTLS handshake records intact in the native WebRTC worker: aiortc 1.15 read only 1500 bytes from the DTLS memory BIO, truncating 1656-byte ClientHello records so ICE completed while DTLS never connected. The reviewed compatibility reads up to one full DTLS record (16384 bytes) while preserving transmit byte/packet counters and fails closed on an unknown library layout. The shared QA TURN/TLS verifier uses the same compatibility for real multi-host proof.",
+    "Verified on independent ASUS Linux NAT and Hetzner backend hosts through the Edge dedicated TURN/TLS canary in a bounded temporary firewall window: both peers nominated relay transport over TLS, decoded six synthetic 160x90 frames, completed Stop acknowledgements and rolled back every temporary firewall/canary rule. No public TLS ICE advertisement, OS capture consent or native Stop broker claim is made."
   ]
 }

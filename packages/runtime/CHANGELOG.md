@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.318 — 2026-12-22
+
+- Version alignment with ReMCP 0.2.318. Native WebRTC worker DTLS handshake compatibility for OpenSSL 4 post-quantum ClientHello records; no MCP tool catalog change.
+
 ## 0.2.317 — 2026-12-22
 
 - Version alignment with ReMCP 0.2.317. Native Windows confined-read hardening, durable write-receipt module, neutral cabinet theme and owner-trust delegation experiment are client/private changes; runtime source behavior is unchanged.

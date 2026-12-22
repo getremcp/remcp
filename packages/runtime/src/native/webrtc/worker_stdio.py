@@ -25,6 +25,7 @@ from windows_parent_watch import guard_agent_process
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from session_lease import ViewerLease, NEGOTIATION_SECONDS, NativeStopFence
 from synthetic_track import SyntheticVideoTrack
+import aiortc_dtls_compat
 LOG = logging.getLogger("remcp-webrtc-worker")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z", re.I)
 MAX_LINE = 70_000
@@ -36,7 +37,6 @@ TURN_URL = re.compile(r"(turns?):([a-z0-9.-]+):([0-9]{1,5})\?transport=(udp|tcp)
 TURN_USER = re.compile(r"([0-9]{10}):[0-9a-f]{32}\Z")
 TURN_CREDENTIAL = re.compile(r"[-A-Za-z0-9+/]{27}=\Z")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-
 
 def parse_private_ice_config(value, now_seconds=None):
     """Reject arbitrary relay URLs/expired credentials before OS capture."""
