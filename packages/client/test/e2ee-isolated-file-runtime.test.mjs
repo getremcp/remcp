@@ -491,4 +491,7 @@ test('isolated content operations enforce the verified 8 MiB transfer bound befo
  assert.equal(JSON.parse(chunk.content[0].text).lengthBytes,256*1024);
  assert.equal((await mcp.callTool({name:'read_binary',arguments:{path:target,offset_bytes:0,length_bytes:256*1024+1}})).isError,true);
  assert.equal((await mcp.callTool({name:'hash_file',arguments:{path:target,algorithm:'md5'}})).isError,true);
+ const small=join(root,'small.txt');await writeFile(small,'abc');
+ assert.equal((await mcp.callTool({name:'read_binary',arguments:{path:small,offset_bytes:4,length_bytes:1}})).isError,true);
+ assert.equal((await mcp.callTool({name:'read_binary',arguments:{path:small,offset_bytes:8*1024*1024+1,length_bytes:1}})).isError,true);
 });

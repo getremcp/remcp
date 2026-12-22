@@ -92,3 +92,10 @@ db152d779e728ceb1b8ed444b3f53a4f5961aa13:deploy/scripts/turn-tls-promotion-contr
 # unit tests (PR #3762). The value is a nonfunctional test placeholder, not a
 # credential; suppress only this exact historical commit/path/rule/line.
 c4d4fbef480e7fd414ec9db0c95bf6bd1eddee98:test/subscription-entitlements.test.mjs:generic-api-key:15
+
+# Deterministic boolean flag check in the persisted subscription plan-key map
+# (PR #3782). The reported span is the non-credential boolean comparison
+# `persistedPlanKeys===true`, not a key; suppress only these exact historical
+# commit/path/rule/line entries.
+f25a283ad66d149d0d6e0cbcffe5677b8de75805:src/billing/stripe-service.mjs:generic-api-key:69
+f25a283ad66d149d0d6e0cbcffe5677b8de75805:src/ai/hosted-budget-store.mjs:generic-api-key:61

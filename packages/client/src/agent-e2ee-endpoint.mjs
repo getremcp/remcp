@@ -8,6 +8,8 @@ import {TERMINAL_E2EE_TOOLS,isTerminalTool,exactTerminalTools} from './e2ee-term
 
 const encode=new TextEncoder(), decode=new TextDecoder('utf-8',{fatal:true});
 const deny=()=>{throw new Error('e2ee_request_rejected');};
+const writeExperiment=()=>process.env.REMCP_E2EE_FILES_WRITE_EXPERIMENT==='1';
+const WRITE_TOOLS=new Set(['files_write_begin','files_write_chunk','files_write_commit','files_write_abort']);
 const TTL=120000, BUFFER_LIMIT=32*1024*1024, CALL_LIMIT=2048, ACTIVE_LIMIT=16, PACKET_LIMIT=32;
 // Worst-case encoded response; reserve before any native side effect.
 const reserveFor=bytes=>Math.ceil(bytes/E2EE_CHUNK_BYTES)*(E2EE_PACKET_LIMIT+1)+2;
@@ -65,6 +67,9 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   const epoch=randomUUID(), replay=createE2eeReplayGuard();
   const uploads=new Map(), results=new Map(), executed=new Map(), active=new Map();
   const lifetime=new AbortController();
+  let writeController=null;
+  const writeFor=async()=>{if(!writeExperiment())deny();
+    return writeController??=await (await import('./agent-e2ee-file-write.mjs')).createAgentE2eeFileWrite({now});};
   const scoped=peer=>isFileReadMode(peer.mode)||peer.mode===WINDOWS_FILE_READ_MODE;
   // The Windows provider must be installed by trusted local agent code. Neither
   // a relay request nor a stored peer record can enable this capability alone.
@@ -106,7 +111,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
   async function peerFor(p) {
     if(closed)deny();
     const peer=await getPeer(p?.from);
-    if(closed||!peer||peer.fingerprint!==p.from||(!['read','control',WINDOWS_FILE_READ_MODE].includes(peer.mode)&&!isFileReadMode(peer.mode))||
+    if(closed||!peer||peer.fingerprint!==p.from||(!['read','control',WINDOWS_FILE_READ_MODE].includes(peer.mode)&&!isFileReadMode(peer.mode)&&!(peer.mode==='files-write'&&writeExperiment()))||
         typeof peer.publicKey!=='string'||
         (peer.peerGrantId!==undefined&&!validPeerGrantId(peer.peerGrantId))||
         !validDesktopScope(peer.desktopScope)||
@@ -123,11 +128,12 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       assertRuntime(peer,state.mcp);
       if(closed)deny();
     }
+    if(peer.mode==='files-write'&&(!(await (await writeFor()).authorize(peer)).allowed||closed))deny();
     return {...peer,...(peer.tools===undefined?{}:{tools:[...peer.tools]})};
   }
   // A tool's readOnlyHint is advisory metadata, not a permission grant. A
   // read-only peer needs a separately approved, local per-tool allowlist too.
-  const allowed=(tool,peer)=>Boolean(tool&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
+  const allowed=(tool,peer)=>Boolean(tool&&!WRITE_TOOLS.has(tool.name)&&!['prepare_maintenance_cleanup','quarantine_maintenance_files','list_maintenance_quarantine','prepare_maintenance_recovery','apply_maintenance_recovery'].includes(tool.name)&&(
     (peer.mode===WINDOWS_FILE_READ_MODE||!WINDOWS_FILE_READ_TOOLS.includes(tool.name))&&(isFileReadMode(peer.mode)?fileReadToolAllowed(tool,peer):peer.mode===WINDOWS_FILE_READ_MODE?validWindowsFileReadGrant(peer)&&WINDOWS_FILE_READ_TOOLS.includes(tool.name)&&tool.annotations?.readOnlyHint===true:peer.mode==='control'
       ?(isTerminalTool(tool.name)?terminalGrant(peer)&&peer.tools.includes(tool.name):
         terminalGrant(peer)?false:
@@ -137,6 +143,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
         READ_SAFE_E2EE_TOOLS.has(tool.name)&&!isTerminalTool(tool.name)&&
         tool.annotations?.readOnlyHint===true))));
   async function dispatch(request,peer,signal,assertPeer,started,fileRuntime) {
+    if(peer.mode==='files-write')return (await writeFor()).handle(peer,request);
     const {mcp,runtimeDown,callTimeoutMs=110000}=runtimeFor(peer);
     if(!mcp||runtimeDown)throw new Error('runtime_unavailable');
     if(signal?.aborted)throw new Error('cancelled');
@@ -478,6 +485,7 @@ export function createAgentE2eeEndpoint({identity,deviceId,getPeer,getRuntimeSta
       }finally{approvals.delete(code);}
     },
     close(){closed=true;clearInterval(sweepTimer);lifetime.abort(new Error("e2ee_endpoint_closed"));enrollmentListening=false;enrollmentHandler=null;enrollmentCancelHandler=null;
+      try{writeController?.close();}catch{}writeController=null;
       for(const approval of approvals.values())if(!approval.committing)
         approval.controller.abort(new Error('enrollment_closed'));
       approvals.clear();pendingEnrollments.clear();seenEnrollments.clear();

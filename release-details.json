@@ -1,9 +1,10 @@
 {
-  "version": "0.2.314",
-  "title": "Hardened macOS Keychain storage, reliable Linux installer PATH and console QR.",
+  "version": "0.2.315",
+  "title": "Default-off versioned file-write groundwork and confined-read hardening.",
   "changes": [
-    "Harden the macOS E2EE Keychain vault: read ciphertext through a bounded descriptor with strict encoding checks, revalidate ciphertext identity after Keychain access, stage replacements through checked temporary files, and bind vault removal to the inspected ciphertext so a mismatch preserves the replacement. Keychain deletion remains irreversible and no atomic compare-and-unlink claim is made.",
-    "Make the Linux installer report CLI readiness from the actual command resolution: verify the managed shim, warn when another remcp shadows it on PATH, add ~/.local/bin idempotently to supported shell profiles without overwriting custom entries, and print a copyable absolute CLI path and PATH activation command for the already-running shell.",
-    "Render pairing QR codes on TERM=linux consoles with explicit ANSI background-only cells instead of Unicode block glyphs, keeping the four-module quiet zone, width checks, ECC fallback and manual URL/code path; raise installer header contrast by removing dim (SGR 2) styling in both installer entry points."
+    "Add private, default-off M3 file-write protocol, session, grant, dispatch and experimental endpoint wiring for #3348: a separate files-write peer mode is admitted only when REMCP_E2EE_FILES_WRITE_EXPERIMENT=1 and an enabled owner-local write policy exists, never inherits read/control/terminal/files grants, and exposes no write tools in default catalogs. POSIX staging/version-checked commit primitives remain unwired from live routes beyond this flag.",
+    "Project the new client modules into the public package source contract and keep default-off behavior and existing E2EE admission unchanged.",
+    "Harden confined file-read policy and client bounds in the JS/TS side of #3348 M1-M2: reject alternate data streams, UNC/device paths, reserved device names, trailing dots/spaces and case-fold collisions; validate provider list/read bounds, canonical base64, root identity/digest and read-only catalog tools; share the 8 MiB/256 KiB isolated read limits, reject out-of-range isolated offsets, and enforce canonical typed-page ordering/uniqueness.",
+    "Native Windows C# confined-read changes are intentionally not included in this release and remain pending native Windows QA."
   ]
 }

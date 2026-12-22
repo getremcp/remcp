@@ -5,6 +5,8 @@ import {lstat,realpath} from 'node:fs/promises';
 export const FILE_READ_TOOLS=Object.freeze(['list_directory','read_file','read_binary','get_file_info','hash_file']);
 export const FILE_READ_MODE='files-read';
 export const ISOLATED_FILE_READ_MODE='files-read-isolated';
+export const ISOLATED_FILE_MAX_BYTES=8*1024*1024;
+export const ISOLATED_FILE_MAX_CHUNK=256*1024;
 export const isFileReadMode=mode=>mode===FILE_READ_MODE||mode===ISOLATED_FILE_READ_MODE;
 const fail=()=>{throw new Error('encrypted_file_scope_unavailable');};
 const unsafeName=/[\p{Cc}\p{Cs}\p{Bidi_Control}\ufffd]/u;
@@ -89,12 +91,13 @@ export function assertFileReadArguments(params,peer){
   if(params.name==='list_directory'&&((args.depth!==undefined&&args.depth!==1)||(args.format!==undefined&&!['json','json-page'].includes(args.format))||(args.cursor!==undefined&&(args.format!=='json-page'||typeof args.cursor!=='string'||!/^[a-f0-9]{64}:(?:0|[1-9][0-9]{0,3})$/.test(args.cursor)))))fail();
   if(params.name==='hash_file'&&args.algorithm!==undefined&&args.algorithm!=='sha256')fail();
   if(params.name==='read_binary'&&(!Number.isSafeInteger(args.offset_bytes)||args.offset_bytes<0||
-    !Number.isSafeInteger(args.length_bytes)||args.length_bytes<1||args.length_bytes>256*1024))fail();
+    args.offset_bytes>ISOLATED_FILE_MAX_BYTES||!Number.isSafeInteger(args.length_bytes)||
+    args.length_bytes<1||args.length_bytes>ISOLATED_FILE_MAX_CHUNK))fail();
 }
 
 // Separate Windows admission. Never infer authority from a runtime catalog.
 export {WINDOWS_FILE_MODE as WINDOWS_FILE_READ_MODE,WINDOWS_FILE_TOOLS as WINDOWS_FILE_READ_TOOLS} from './cli/windows-file-read/contract.mjs';
-import {WINDOWS_FILE_MODE as WINDOWS_FILE_READ_MODE,WINDOWS_FILE_TOOLS as WINDOWS_FILE_READ_TOOLS,rootValid as windowsRoot,relativeValid as windowsRelative,validDigest as windowsDigest,validGrantId,exact} from './cli/windows-file-read/contract.mjs';
+import {WINDOWS_FILE_MODE as WINDOWS_FILE_READ_MODE,WINDOWS_FILE_TOOLS as WINDOWS_FILE_READ_TOOLS,WINDOWS_FILE_MAX as WINDOWS_FILE_READ_MAX,WINDOWS_FILE_CHUNK as WINDOWS_FILE_READ_CHUNK,rootValid as windowsRoot,relativeValid as windowsRelative,validDigest as windowsDigest,validGrantId,exact} from './cli/windows-file-read/contract.mjs';
 export function validWindowsFileReadGrant(peer){
   return peer?.mode===WINDOWS_FILE_READ_MODE&&windowsRoot(peer.fileRoot)&&windowsDigest(peer.fileRootIdentity)&&
     validGrantId(peer.fileGrantId)&&
@@ -105,5 +108,5 @@ export function assertWindowsFileReadArguments(params,peer){
   const a=params.arguments;
   if(params.name==='windows_file_list'){
     if(!exact(a,'relative')||!windowsRelative(a.relative,true))fail();
-  }else if(!exact(a,'relative,offset,length,expectedSha256')||!windowsRelative(a.relative)||!Number.isSafeInteger(a.offset)||a.offset<0||a.offset>8*1024*1024||!Number.isSafeInteger(a.length)||a.length<1||a.length>256*1024||!(a.offset===0&&a.expectedSha256===null||windowsDigest(a.expectedSha256)))fail();
+  }else if(!exact(a,'relative,offset,length,expectedSha256')||!windowsRelative(a.relative)||!Number.isSafeInteger(a.offset)||a.offset<0||a.offset>WINDOWS_FILE_READ_MAX||!Number.isSafeInteger(a.length)||a.length<1||a.length>WINDOWS_FILE_READ_CHUNK||!(a.offset===0&&a.expectedSha256===null||windowsDigest(a.expectedSha256)))fail();
 }

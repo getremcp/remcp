@@ -5,7 +5,7 @@ import {openSync,fstatSync,readSync,closeSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {e2eeFingerprint} from '../../agent-e2ee-crypto.mjs';
-import {WINDOWS_FILE_MODE,WINDOWS_FILE_TOOLS,WINDOWS_FILE_MAX,WINDOWS_FILE_CHUNK,exact,validDigest,validGrantId,validComponent as component,relativeValid,rootValid} from './contract.mjs';
+import {WINDOWS_FILE_MODE,WINDOWS_FILE_TOOLS,WINDOWS_FILE_MAX,WINDOWS_FILE_CHUNK,WINDOWS_FILE_LIST_MAX_ENTRIES,WINDOWS_FILE_LIST_MAX_SCANNED,exact,validDigest,validGrantId,validComponent as component,relativeValid,rootValid} from './contract.mjs';
 
 const sourceHash='8c18e767533853a11a77c63d0151fd27b0930965f9c13e56d0129b081b262cc3';
 const MAX=WINDOWS_FILE_MAX,CHUNK=WINDOWS_FILE_CHUNK;
@@ -95,12 +95,12 @@ function makeNative(){
  };
  return Object.assign(invoke,{close});
 }
-function verifyList(r){
- if(!exact(r,'entries,truncated,omitted')||!Array.isArray(r.entries)||r.entries.length>512||typeof r.truncated!=='boolean'||!Number.isSafeInteger(r.omitted)||r.omitted<0||r.omitted>2048)deny();
+export function verifyList(r){
+ if(!exact(r,'entries,truncated,omitted')||!Array.isArray(r.entries)||r.entries.length>WINDOWS_FILE_LIST_MAX_ENTRIES||typeof r.truncated!=='boolean'||!Number.isSafeInteger(r.omitted)||r.omitted<0||r.omitted>WINDOWS_FILE_LIST_MAX_SCANNED||r.entries.length+r.omitted>WINDOWS_FILE_LIST_MAX_SCANNED)deny();
  const seen=new Set();for(const e of r.entries){if(!exact(e,'name,kind,size')||!component(e.name)||seen.has(e.name.toLowerCase())||!(e.kind==='directory'&&e.size===null||e.kind==='file'&&Number.isSafeInteger(e.size)&&e.size>=0))deny();seen.add(e.name.toLowerCase());}return r;
 }
-function verifyRead(r,a){
- if(!exact(r,'data,size,sha256,offset,length,complete')||!Number.isSafeInteger(r.size)||r.size<0||r.size>MAX||r.offset!==a.offset||!Number.isSafeInteger(r.length)||r.length<0||r.length!==Math.min(a.length,r.size-a.offset)||typeof r.complete!=='boolean'||r.complete!==(r.offset+r.length===r.size)||!validDigest(r.sha256)||a.expectedSha256!==null&&r.sha256!==a.expectedSha256||typeof r.data!=='string'||r.data.length>Math.ceil(CHUNK/3)*4)deny();
+export function verifyRead(r,a){
+ if(!exact(r,'data,size,sha256,offset,length,complete')||!Number.isSafeInteger(r.size)||r.size<0||r.size>MAX||a.offset>r.size||r.offset!==a.offset||!Number.isSafeInteger(r.length)||r.length<0||r.length!==Math.min(a.length,r.size-a.offset)||typeof r.complete!=='boolean'||r.complete!==(r.offset+r.length===r.size)||!validDigest(r.sha256)||a.expectedSha256!==null&&r.sha256!==a.expectedSha256||typeof r.data!=='string'||r.data.length!==4*Math.ceil(r.length/3)||r.data.length>Math.ceil(CHUNK/3)*4)deny();
  const b=Buffer.from(r.data,'base64');if(b.length!==r.length||b.toString('base64')!==r.data)deny();if(r.offset===0&&r.complete&&digest(b)!==r.sha256)deny();return r;
 }
 // Native capture is a root proof, not an approval or a grant.
@@ -110,7 +110,10 @@ export async function captureWindowsRoot(root){
  if(!exact(result,'identity')||!validDigest(result.identity))deny();return result.identity;}finally{native.close();}
 }
 export async function createScopedWindowsFileAccess({root,approvedFingerprint,clientPublicKey,expectedRootIdentity,expectedGrantId,assertAuthority}){
- if(!rootValid(root)||await e2eeFingerprint(clientPublicKey)!==approvedFingerprint)deny();
+ if(!rootValid(root)||!validDigest(approvedFingerprint)||typeof clientPublicKey!=='string'||
+   expectedRootIdentity!==undefined&&!validDigest(expectedRootIdentity)||
+   expectedGrantId!==undefined&&!validGrantId(expectedGrantId)||
+   await e2eeFingerprint(clientPublicKey)!==approvedFingerprint)deny();
  await assertAuthority?.();
  const native=makeNative(),lifetime=new AbortController();
  let initial;try{initial=await native({op:'capture',root},lifetime.signal);if(!exact(initial,'identity')||!validDigest(initial.identity))deny();

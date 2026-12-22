@@ -324,6 +324,7 @@ export function assertIsolatedLinkCount(info){
   if(info.isFile()&&info.nlink!==1)fail('Multiply linked files are unavailable to isolated file grants');
 }
 export const ISOLATED_FILE_CONTENT_LIMIT=8*1024*1024;
+export const ISOLATED_FILE_MAX_CHUNK=256*1024;
 export function assertIsolatedContentFile(info){
   assertIsolatedLinkCount(info);
   if(!Number.isSafeInteger(info.size)||info.size<0||info.size>ISOLATED_FILE_CONTENT_LIMIT)

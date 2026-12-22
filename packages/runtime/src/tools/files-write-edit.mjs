@@ -16,7 +16,7 @@ import {validIsolatedPath} from './isolated-file-path.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
 
-import { MAX_BINARY_CHUNK_BYTES, MAX_INLINE_FILE_BYTES, READWRITE_NOFOLLOW, READ_NOFOLLOW, assertSnapshotEof, assertIsolatedContentFile, assertIsolatedDescriptor, ensureDirectoryPath, openReadRegularFile, openRegularFile, overwriteOpenFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
+import { MAX_BINARY_CHUNK_BYTES, MAX_INLINE_FILE_BYTES, ISOLATED_FILE_CONTENT_LIMIT, ISOLATED_FILE_MAX_CHUNK, READWRITE_NOFOLLOW, READ_NOFOLLOW, assertSnapshotEof, assertIsolatedContentFile, assertIsolatedDescriptor, ensureDirectoryPath, openReadRegularFile, openRegularFile, overwriteOpenFile, withExistingParent, withWritableParent, writeResolvedFile } from './files-secure-paths.mjs';
 import { collectTree, confineAll, getPathInfo, readTextFile } from './files-read-traversal.mjs';
 import { copyTreeContents } from './files-archive-safety.mjs';
 import { encodeEditedText, encodedTextSize, writeEditedSnapshot } from './text-edit-snapshot.mjs';
@@ -59,7 +59,7 @@ export async function writeFileTool(args) {
 // Binary transfer in both directions, in chunks: the relay carries MCP results, so a
 // large file is read as a sequence of base64 slices and written back the same way.
 export async function readBinaryTool(args, extra = {}) {
-  if(extra.isolatedFiles===true&&(!Number.isSafeInteger(args.offset_bytes)||args.offset_bytes<0||!Number.isSafeInteger(args.length_bytes)||args.length_bytes<1||args.length_bytes>256*1024))fail('Invalid isolated binary range');
+  if(extra.isolatedFiles===true&&(!Number.isSafeInteger(args.offset_bytes)||args.offset_bytes<0||args.offset_bytes>ISOLATED_FILE_CONTENT_LIMIT||!Number.isSafeInteger(args.length_bytes)||args.length_bytes<1||args.length_bytes>ISOLATED_FILE_MAX_CHUNK))fail('Invalid isolated binary range');
   const absolute = await resolveSafePath(args.path);
   if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail('Isolated file path must match exactly');
   let opened;
@@ -74,6 +74,7 @@ export async function readBinaryTool(args, extra = {}) {
   try {
     throwIfCancelled(extra.signal);
     if (!Number.isSafeInteger(info.size) || info.size < 0) fail('Invalid file size for read_binary');
+    if(extra.isolatedFiles===true&&offset>info.size)fail('Invalid isolated binary range');
     const start = Math.min(offset, info.size);
     const requested = Math.min(info.size - start, length);
     const name = extra.isolatedFiles===true?absolute:displayPath(absolute);

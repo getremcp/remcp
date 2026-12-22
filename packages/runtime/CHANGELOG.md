@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.315 — 2026-12-22
+
+- Share the 256 KiB isolated binary chunk limit and reject isolated `read_binary` offsets above the 8 MiB content limit or past EOF instead of clamping; align isolated read-only bounds with the client policy. No write tools are added to the runtime catalog.
+
 ## 0.2.314 — 2026-12-21
 
 - Version alignment with ReMCP 0.2.314. macOS E2EE Keychain hardening, Linux installer PATH and console QR fixes are in the client package and installer entries; runtime source behavior is unchanged.

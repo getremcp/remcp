@@ -40,6 +40,8 @@ test('Windows files policy is private, captures the root identity and fixes the 
     assert.equal(readFileSync(f.path,'utf8').includes('"mode":"windows-files-read"'),true);
     await assert.rejects(setWindowsFilesPolicy({root,rootIdentity:'c'.repeat(64)},{...f.options,
       captureRoot:async()=>'d'.repeat(64)}),/root identity changed/);
+    for(const unsafe of ['\\\\?\\C:\\QA\\approved','C:\\QA\\CON','C:\\QA\\approved.','C:\\QA\\qa','C:\\QA\\approved:ads'])
+      await assert.rejects(setWindowsFilesPolicy({root:unsafe},f.options),/Invalid Windows files policy scope/,unsafe);
   }finally{f.close();}
 });
 test('Windows files policy fails closed on traversal root, symlink, malformed JSON, unsafe mode and altered fields',async()=>{
@@ -49,7 +51,10 @@ test('Windows files policy fails closed on traversal root, symlink, malformed JS
     const record=JSON.parse(readFileSync(f.path,'utf8'));
     for(const change of [
       {root:'C:\\QA\\..\\Windows'},{root:'\\\\server\\share'},{mode:'files-read-isolated'},
-      {tools:['windows_file_list']},{version:2},{rootIdentity:'not-a-digest'},
+      {root:'\\\\?\\C:\\QA\\approved'},{root:'\\\\.\\C:\\QA\\approved'},{root:'C:\\QA\\approved\\'},
+      {root:'C:\\QA\\CON'},{root:'C:\\QA\\approved.'},{root:'C:\\QA\\approved '},{root:'C:\\QA\\approved:stream'},
+      {root:'C:\\QA\\qa'},{root:'C:\\QA'},{root:'c:\\QA\\approved'},{root:'C:/QA/approved'},
+      {tools:['windows_file_list']},{tools:['windows_file_list','windows_file_write']},{version:2},{rootIdentity:'not-a-digest'},
       {allowedBrowsers:[fingerprint,fingerprint]},{rememberBrowser:'yes'},{extra:true},
     ]){
       writeRaw(f.path,{...record,...change});
