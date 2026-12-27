@@ -115,3 +115,61 @@ test('installed_apps output schema declares the stable structured inventory fiel
   const item = properties.data.items;
   for (const field of ['name','version','publisher','path']) assert.ok(item.properties[field], field);
 });
+
+import { readMacInstalledApps } from '../src/extended/macos-installed-apps.mjs';
+
+const manifest=name=>name+'/Contents/Info.plist\0';
+const alpha='/Applications/Alpha.app', zulu='/System/Applications/Utilities/Zebra.app';
+const indexField='   kMDItemVersion = ';
+test('actual standard bundle manifests determine inclusion, never stale or private index rows',async()=>{
+  let n=0;
+  const got=await readMacInstalledApps(async({kind,root})=>{
+    n++;assert.ok(['/Applications','/System/Applications'].includes(root));
+    const key=root==='/Applications'?alpha:zulu;
+    if(kind==='bundles')return manifest(key)+manifest(key);
+    assert.equal(kind,'versions');
+    return [key+indexField+'3.1','/Volumes/Share/Missing.app'+indexField+'42',
+      '/private/secret.app'+indexField+'8','/Applications/NotInstalled.app'+indexField+'9'].join('\0')+'\0';
+  });
+  assert.equal(n,4);assert.equal(got.backend,'macos-standard-app-bundles');
+  assert.deepEqual(got.rows.map(r=>[r.path,r.version]),[[alpha,'3.1'],[zulu,'3.1']]);
+  for(const opt of [{limit:1},{offset:1},{offset:50},{filter:'alpha'},{filter:'absent'}]){
+    const p=installedAppsPayload(got.rows,{...got,...opt});
+    assert.equal(p.coverage,'partial_inventory');assert.equal(p.inventory_scope,'standard_applications_and_utilities_only');
+    assert.equal(p.limitation,'standard_locations_indexed_versions_when_available');
+    assert.ok(p.returned<=p.count);assert.equal(p.data.length,p.returned);
+  }
+});
+test('index absence, unsupported version formats and conflicting metadata never invent a version',async()=>{
+  for(const output of ['','not metadata\0',alpha+indexField+'(null)\0',
+    alpha+indexField+'3'+indexField+'4\0',alpha+indexField+'3\0'+alpha+indexField+'4\0']){
+    const got=await readMacInstalledApps(async({kind,root})=>
+      root!=='/Applications'?'':kind==='bundles'?manifest(alpha):output);
+    assert.equal(got.rows[0].version,null);
+  }
+  for(const code of ['ENOENT','INVENTORY_DEADLINE','INVENTORY_CAP']){
+    const got=await readMacInstalledApps(async({kind,root})=>{
+      if(kind==='versions')throw Object.assign(new Error('index unavailable'),{code});
+      return root==='/Applications'?manifest(alpha):'';
+    });
+    assert.equal(got.rows[0].version,null);assert.equal(got.limitation,'standard_locations_index_metadata_unavailable');
+  }
+});
+test('permission denial, unconfirmed cleanup and required query failures are not suppressed',async()=>{
+  for(const kind of ['bundles','versions']){
+    for(const code of kind==='bundles'?['EPERM','EACCES','INVENTORY_DEADLINE','INVENTORY_CAP']:['EACCES','GROUP_CLEANUP_UNCONFIRMED','WORKER_EXITED_EARLY','NATIVE_EXIT']){
+      await assert.rejects(readMacInstalledApps(async j=>{
+        if(j.kind===kind)throw Object.assign(new Error('fixture error'),{code});
+        return j.root==='/Applications'?manifest(alpha):'';
+      }),{code});
+    }
+  }
+});
+test('rejects invalid manifest paths, nonterminated records and over-budget listing',async()=>{
+  for(const s of ['/foo/Fake.app','/Applications/Fake.app\0',manifest('/x/Test.app'),
+    manifest('/Applications/Utilities/../Bad.app'),manifest('/Applications/Nested/X.app'),'\0'.repeat(8193)]){
+    await assert.rejects(readMacInstalledApps(async j=>j.root==='/Applications'?s:''),/inventory|manifest|bundle path|record budget/);
+  }
+  const empty=await readMacInstalledApps(async()=>'');
+  assert.equal(installedAppsPayload(empty.rows,{...empty}).coverage,'partial_inventory');
+});

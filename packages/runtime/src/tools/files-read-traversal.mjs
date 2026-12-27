@@ -20,6 +20,8 @@ import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, 
 
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_INLINE_FILE_BYTES, READ_NOFOLLOW_NONBLOCK, assertSnapshotEof, assertIsolatedLinkCount, assertIsolatedContentFile, assertIsolatedDescriptor, detectEol, openDirectoryPath, openEntryAtPath, openReadRegularFile, readRegularBuffer } from './files-secure-paths.mjs';
 
+import { fileInfoTextMetrics } from './file-info-text-metrics.mjs';
+
 export async function collectTree(root, { maxFiles = 500, skip = [], signal = null, acceptFile = null, acceptPath = null, maxEntries = Infinity, deadline = Infinity } = {}) {
   throwIfCancelled(signal);
   const found = [];
@@ -483,14 +485,7 @@ export async function getFileInfoTool(args, extra = {}) {
       const regular = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, { signal: extra.signal }).catch(() => null);
       throwIfCancelled(extra.signal);
       if (regular && regular.info.dev === info.dev && regular.info.ino === info.ino && regular.info.size === info.size && regular.info.mtimeMs === info.mtimeMs && regular.info.ctimeMs === info.ctimeMs) {
-        const decoded = decodeText(regular.buffer);
-        if (decoded.encoding !== 'utf8') payload.encoding = decoded.encoding;
-        if (decoded.encoding !== 'utf8' || !looksBinary(regular.buffer)) {
-          const lines = splitLines(decoded.text);
-          payload.lineCount = lines.length;
-          payload.lastLine = Math.max(0, lines.length - 1);
-          payload.eol = detectEol(decoded.text) === '\r\n' ? 'CRLF' : 'LF';
-        }
+        Object.assign(payload, fileInfoTextMetrics(regular.buffer));
       }
     }
     return text(JSON.stringify(payload, null, 2));

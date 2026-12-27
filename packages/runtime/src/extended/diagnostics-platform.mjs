@@ -1,4 +1,5 @@
 import dns from 'node:dns';
+import { readMacInstalledApps } from './macos-installed-apps.mjs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,7 +273,7 @@ export function parseInstalledAppsTsv(output, { statusColumn = false } = {}) {
   }).filter(Boolean);
 }
 
-export function installedAppsPayload(rows, { backend, filter = null, limit = 1000, offset = 0 } = {}) {
+export function installedAppsPayload(rows, { backend, filter = null, limit = 1000, offset = 0, limitation = null } = {}) {
   const wanted = optionalString(filter)?.toLowerCase() || null;
   const boundedLimit = clamp(limit, 1000, 1, 10_000);
   const boundedOffset = clamp(offset, 0, 0, 1_000_000);
@@ -297,7 +298,9 @@ export function installedAppsPayload(rows, { backend, filter = null, limit = 100
     offset:boundedOffset,
     returned:data.length,
     truncated:boundedOffset + data.length < normalized.length,
-    coverage:boundedOffset === 0 && data.length === normalized.length ? 'complete_inventory'
+    ...(backend === 'macos-standard-app-bundles' ? { inventory_scope:'standard_applications_and_utilities_only', limitation:limitation || 'standard_locations_indexed_versions_when_available' } : {}),
+    coverage:backend === 'macos-standard-app-bundles' ? 'partial_inventory'
+      : boundedOffset === 0 && data.length === normalized.length ? 'complete_inventory'
       : boundedOffset === 0 ? 'truncated_inventory' : 'partial_inventory',
   };
 }
@@ -321,10 +324,7 @@ async function readNativeInstalledApps() {
     catch { throw new Error('Windows installed-app inventory returned invalid JSON'); }
     return { rows:parsed, backend:'windows-registry' };
   }
-  if (process.platform === 'darwin') {
-    const parsed = JSON.parse((await runFile('/usr/sbin/system_profiler', ['SPApplicationsDataType','-json'], { label:'installed apps', timeout:60_000, maxBuffer:64*1024*1024 })).stdout);
-    return { rows:parsed.SPApplicationsDataType || [], backend:'system_profiler' };
-  }
+  if (process.platform === 'darwin') return readMacInstalledApps();
   if (commandExists('dpkg-query')) {
     const { stdout } = await runFile('dpkg-query', ['-W','-f=${binary:Package}\t${Version}\t${Maintainer}\t${db:Status-Status}\n'], { label:'installed apps', maxBuffer:32*1024*1024 });
     return { rows:parseInstalledAppsTsv(stdout, { statusColumn:true }), backend:'dpkg-query' };
@@ -340,11 +340,11 @@ export async function installedApps(args = {}) {
   const limit = clamp(args.limit, 1000, 1, 10_000);
   const offset = clamp(args.offset, 0, 0, 1_000_000);
   const filter = optionalString(args.filter);
-  const { rows, backend } = await getCachedAppInventory(async () => {
+  const { rows, backend, limitation } = await getCachedAppInventory(async () => {
     const inventory = await readNativeInstalledApps();
     // Cache compact records instead of a potentially large native profiler response.
     const all = Array.isArray(inventory.rows) ? inventory.rows : [inventory.rows];
-    return { backend:inventory.backend, rows:all.map(normalizeInstalledApp).filter(Boolean) };
+    return { backend:inventory.backend, limitation:inventory.limitation, rows:all.map(normalizeInstalledApp).filter(Boolean) };
   }, { refresh:args.refresh === true });
-  return jsonResult(installedAppsPayload(rows, { backend, filter, limit, offset }));
+  return jsonResult(installedAppsPayload(rows, { backend, filter, limit, offset, limitation }));
 }

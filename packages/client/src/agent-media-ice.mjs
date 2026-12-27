@@ -54,6 +54,25 @@ function withIce(result,config){
   return {...result,content};
 }
 
+// Only a paired, authenticated desktop viewer may opt into direct video.
+// This flag does not authorize capture, input, or a new ICE destination.
+function directVideo(sdp, encrypted, mcp){
+  if(typeof sdp!=='string'||!sdp.includes('a=x-remcp-direct-video:'))return false;
+  const lines=sdp.split(/\r?\n/);
+  const routes=lines.filter(line=>line.startsWith('a=x-remcp-direct-video:'));
+  const candidates=lines.filter(line=>/^a=candidate:/i.test(line));
+  if(!encrypted||routes.length!==1||routes[0]!=='a=x-remcp-direct-video:1'||
+     mcp.getServerCapabilities?.()?.experimental?.['remcp/native-direct-video']?.version!==1||
+     !candidates.length||lines.some(line=>/^a=remote-candidates:/i.test(line))||
+     candidates.some(line=>{
+       const parts=line.split(/\s+/);
+       return parts[1]!=='1'||parts[2]?.toLowerCase()!=='udp'||
+         parts[6]!=='typ'||parts[7]!=='host'||
+         parts.slice(8).some(field=>/^(typ|raddr|rport)$/i.test(field));
+     }))throw Error('Direct video requires encrypted host candidates and a compatible runtime');
+  return true;
+}
+
 export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,deviceToken,encrypted=false,encryptedPeer,fetchFn=fetch}){
   // The desktop-ICE authorization marker travels in the runtime options so
   // the public client forwarding lambda stays unchanged; strip it before any
@@ -92,9 +111,11 @@ export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,devi
     const sid=safe.arguments?.session_id;
     if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sid||''))
       throw Error('Invalid native media session');
-    const config=await fetchNativeIce({serverUrl,deviceToken,sessionId:sid,
-      encrypted,signal:runtimeOptions.signal,fetchFn});
-    safe._meta={...safe._meta,'remcp/native-ice':config};
+    if(!directVideo(safe.arguments?.sdp,encrypted,mcp)){
+      const config=await fetchNativeIce({serverUrl,deviceToken,sessionId:sid,
+        encrypted,signal:runtimeOptions.signal,fetchFn});
+      safe._meta={...safe._meta,'remcp/native-ice':config};
+    }
   }
   // Browser ICE is a secret-bearing relay allocation. Only the encrypted
   // desktop channel may request it, and only for an authenticated peer whose

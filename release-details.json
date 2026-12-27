@@ -1,8 +1,10 @@
 {
-  "version": "0.2.320",
-  "title": "DTLS-SRTP fingerprint binding and signed native Stop broker package integration.",
+  "version": "0.2.321",
+  "title": "File inspection, private desktop connections, and AI Workspace reliability.",
   "changes": [
-    "Bind DTLS-SRTP fingerprints to authenticated desktop SDP: strict SDP validation now requires exactly one unambiguous SHA-256 fingerprint and UDP/TLS/RTP/SAVPF video media in signaling, both encrypted-desktop browser adapters and the native worker before capture. Malformed, conflicting, extra or plaintext-RTP SDP is rejected fail-closed; browser adapters validate both offer before sending and answer before use while preserving confirmed Stop session identity. Added HPKE peer/session tamper regressions and Python worker SDP validation tests.",
-    "Add signed Linux native Stop broker package and host integration tooling: root broker service entrypoint, strict root-owned config loader, independently authenticated owner/Redis authority callback (v2 begin/finalize with peer credentials), systemd unit template, deterministic OpenSSH Ed25519 signed package build/sign/verify, and root-only immutable-release install/upgrade/rollback/verify flow. The service remains uninstalled until a host operator supplies the signing key, authority service and root installation; no capture or admission authority is granted by the package alone."
+    "The device runtime returns verified file type and size even when optional text metrics cannot be decoded. It reports a text-metrics warning instead of failing the entire inspection. Line metrics are calculated without constructing an array for every line.",
+    "An explicitly selected LAN/VPN desktop session requests host-only video candidates. A session without a verified direct path fails without silently switching to TURN. Device authorization and encrypted signaling remain required. The native worker emits the SHA-256 fingerprint of its actual DTLS certificate in the supported wire format.",
+    "Authorized browser sessions can show free and total disk space on the selected device without sending the report to an AI provider. AI Workspace preserves selected device scope, separates approval from execution and handles uncertain outcomes without repeating the action.",
+    "Saved provider connections can be selected explicitly without re-entering the key. Relay sessions check for stale connections; billing distinguishes paid access and pending checkout so customers are not prompted to buy again."
   ]
 }

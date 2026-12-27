@@ -5,6 +5,7 @@ can emit a ClientHello larger than that (post-quantum key shares), truncating
 the handshake. Read up to one full DTLS record (16384 bytes) and preserve the
 reviewed library's transmit counters. Unknown transport layouts fail closed.
 """
+import re
 from OpenSSL import SSL
 from aiortc.rtcdtlstransport import RTCDtlsTransport
 
@@ -33,3 +34,22 @@ def install_aiortc_dtls_bio_compat():
 
 
 install_aiortc_dtls_bio_compat()
+
+
+def local_video_sdp(sdp):
+    """Project our own aiortc certificate to the single SHA-256 wire profile.
+
+    aiortc describes the same local certificate with three digests. Never
+    apply this to a remote offer or answer. Their checks stay strict.
+    """
+    lines = sdp.splitlines()
+    declared = [line for line in lines if line.lower().startswith("a=fingerprint:")]
+    for line in declared:
+        if not any(re.fullmatch(rf"a=fingerprint:sha-{bits} (?:[0-9A-Fa-f]{{2}}:){{{bits // 8 - 1}}}[0-9A-Fa-f]{{2}}", line)
+                   for bits in (256, 384, 512)):
+            raise ValueError("invalid_local_fingerprint")
+    if len({line.split()[0] for line in declared}) != len(declared) or not any(
+            line.startswith("a=fingerprint:sha-256 ") for line in declared):
+        raise ValueError("ambiguous_local_fingerprint")
+    return "\r\n".join(line for line in lines if not line.startswith(
+        ("a=fingerprint:sha-384 ", "a=fingerprint:sha-512 "))) + "\r\n"

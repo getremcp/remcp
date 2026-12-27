@@ -7,7 +7,11 @@ import { fail } from '../util.mjs';
 
 export async function openMacDirectory(absolute, { create = false, flags }) {
   if (create) await mkdir(absolute, { recursive: true, mode: 0o700 });
-  const before = await lstat(absolute, { bigint: true }).catch(() => null);
+  const before = await lstat(absolute, { bigint: true }).catch(error => {
+    // Surface genuine absence to the caller. No fallback or handle is opened.
+    if (error?.code === 'ENOENT') throw error;
+    return null;
+  });
   if (!before || before.isSymbolicLink() || !before.isDirectory())
     fail('Filesystem path component is not a safe directory');
   const canonical = await realpath(absolute).catch(() => null);

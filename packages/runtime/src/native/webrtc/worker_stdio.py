@@ -312,7 +312,7 @@ class ScreenWorker:
             video_profile(profile)
             self.video_profile = profile
         if self.private_ice_sid is not None:
-            if self.private_ice_sid != sid:
+            if self.private_ice_sid != sid or "a=x-remcp-direct-video:1" in lines:
                 raise ValueError("invalid_private_ice_session")
             try:
                 ice_servers = parse_private_ice_config(self.private_ice_config)
@@ -320,7 +320,7 @@ class ScreenWorker:
                 self.private_ice_sid = None
                 self.private_ice_config = None
         else:
-            ice_servers = read_private_ice_config()
+            ice_servers = [] if "a=x-remcp-direct-video:1" in lines else read_private_ice_config()
         self.generation = sid
         self.last_stopped_id = None
         self.closed = False
@@ -396,7 +396,7 @@ class ScreenWorker:
             if self.native_capture is not None:
                 self.native_watch_task = asyncio.create_task(
                     self.monitor_native_permission(sid))
-            answer = pc.localDescription.sdp.rstrip()
+            answer = aiortc_dtls_compat.local_video_sdp(pc.localDescription.sdp).rstrip()
             answer += f"\r\na=x-remcp-cursor-embedded:{int(cursor_embedded)}\r\na=x-remcp-video-profile:{self.video_profile}\r\n"
             return {"ok": True, "type": "answer", "sessionId": sid,
                     "sdp": answer, "cursorEmbedded": cursor_embedded}

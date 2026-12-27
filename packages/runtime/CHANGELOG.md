@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.321 — 2026-12-27
+
+- Preserve verified file type and size when optional text metrics fail, including truncated UTF-16BE input. Calculate text metrics in one pass without allocating an array of all lines. File access checks and size limits are unchanged.
+- Send one SHA-256 DTLS fingerprint in native video answers so strict viewers can verify the certificate when the WebRTC library also generates SHA-384 and SHA-512 entries. Keep the existing checks on received fingerprints.
+- Support encrypted requests for direct video over host UDP candidates without asking for TURN credentials. Automatic routing remains the default. Signaling and input still use ReMCP.
+- Improve macOS application inventory and handling of native file paths.
+
 ## 0.2.320 — 2026-12-22
 
 - Version alignment with ReMCP 0.2.320: DTLS-SRTP fingerprint binding and strict SDP validation in browser adapters and native worker; signed Linux native Stop broker package/host integration tooling. No MCP tool catalog change.

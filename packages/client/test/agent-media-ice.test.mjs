@@ -252,3 +252,26 @@ test('encrypted desktop admission requires explicit peer-binding capability befo
   assert.equal(dispatched,1,'authorized recovery Stop remains available');
  }
 });
+
+test('explicit encrypted direct video does not fetch TURN or forward caller metadata',async()=>{
+ const direct=()=>({experimental:{...bindingCapability().experimental,'remcp/native-direct-video':{version:1}}});
+ const marker='a=x-remcp-direct-video:1',host='a=candidate:1 1 udp 123 192.0.2.1 44000 typ host';
+ let calls=0,fetches=0;
+ const attempt=(sdp,encrypted=true,cap=direct,peer='a'.repeat(64))=>callAgentRuntimeTool({
+  encrypted,encryptedPeer:peer,fetchFn:async()=>{fetches++;throw Error('unexpected TURN request');},
+  mcp:{getServerCapabilities:cap,callTool:async p=>{calls++;return p;}},
+  params:{name:'desktop_webrtc_offer',arguments:{session_id:sid,sdp},_meta:{'remcp/native-ice':config()}}
+ });
+ const offer=host+'\r\n'+marker+'\r\n';
+ const result=await attempt(offer);
+ assert.deepEqual(result._meta,{'remcp/native-control-peer':'a'.repeat(64)});
+ assert.equal(result.arguments.sdp,offer);
+ for(const bad of [marker,offer+marker,offer+host.replace('host','relay'),offer+host.replace('udp','tcp'),
+  offer+'a=remote-candidates:1 192.0.2.2 1',offer+host+' raddr 192.0.2.2',offer.replace('video:1','video:0')]){
+  await assert.rejects(attempt(bad),/Direct video/);
+ }
+ await assert.rejects(attempt(offer,false),/Direct video/);
+ await assert.rejects(attempt(offer,true,bindingCapability),/Direct video/);
+ await assert.rejects(attempt(offer,true,direct,'invalid'),/Invalid encrypted desktop peer/);
+ assert.equal(calls,1);assert.equal(fetches,0);
+});
