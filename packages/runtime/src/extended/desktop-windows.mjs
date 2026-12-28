@@ -426,10 +426,13 @@ export async function screenshotRegion(args = {}) {
   }finally{await removeTemp(dir);}
 }
 
-export async function notification(args = {}) {
+export async function notification(args = {}, {runPowerShellFn=runPowerShell}={}) {
   const title=escapePowerShellSingle(optionalString(args.title)||'ReMCP');
   const body=escapePowerShellSingle(String(args.message??args.body??''));
-  await runPowerShell(`$w=New-Object -ComObject WScript.Shell;[void]$w.Popup('${body}',${clamp(args.timeout_seconds,5,1,60)},'${title}',0x40)`,{label:'notification'});
+  // WScript.Shell.Popup blocks until dismissed or the display time expires.
+  const seconds=clamp(args.timeout_seconds,5,1,60);
+  const timeout=Math.max(15_000,seconds*1000+10_000);
+  await runPowerShellFn(`$w=New-Object -ComObject WScript.Shell;[void]$w.Popup('${body}',${seconds},'${title}',0x40)`,{label:'notification',timeout});
   return text('Notification sent.');
 }
 

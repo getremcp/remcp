@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.322 — 2026-12-28
+
+- Allow the Windows notification process to finish displaying a popup for the requested 1 to 60 seconds. Keep the existing five-second default and propagate launch errors without retrying.
+
 ## 0.2.321 — 2026-12-27
 
 - Preserve verified file type and size when optional text metrics fail, including truncated UTF-16BE input. Calculate text metrics in one pass without allocating an array of all lines. File access checks and size limits are unchanged.

@@ -1,10 +1,7 @@
 {
-  "version": "0.2.321",
-  "title": "File inspection, private desktop connections, and AI Workspace reliability.",
+  "version": "0.2.322",
+  "title": "Windows desktop notification timing.",
   "changes": [
-    "The device runtime returns verified file type and size even when optional text metrics cannot be decoded. It reports a text-metrics warning instead of failing the entire inspection. Line metrics are calculated without constructing an array for every line.",
-    "An explicitly selected LAN/VPN desktop session requests host-only video candidates. A session without a verified direct path fails without silently switching to TURN. Device authorization and encrypted signaling remain required. The native worker emits the SHA-256 fingerprint of its actual DTLS certificate in the supported wire format.",
-    "Authorized browser sessions can show free and total disk space on the selected device without sending the report to an AI provider. AI Workspace preserves selected device scope, separates approval from execution and handles uncertain outcomes without repeating the action.",
-    "Saved provider connections can be selected explicitly without re-entering the key. Relay sessions check for stale connections; billing distinguishes paid access and pending checkout so customers are not prompted to buy again."
+    "A notification set to stay on screen for 15 to 60 seconds can now run for the requested duration without hitting the default PowerShell timeout. The timer includes a bounded startup margin. ReMCP still sends the notification only once."
   ]
 }
