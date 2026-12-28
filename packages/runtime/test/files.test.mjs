@@ -221,3 +221,40 @@ test('read_multiple_files rejects oversized batches rather than starting unbound
   const result = await invokeTool('read_multiple_files', { paths });
   assert.equal(isError(result), true);
 });
+
+test('get_file_info existence probes distinguish a missing path from failed metadata and content reads', async () => {
+  const dir=join(root,'optional-inputs'),file=join(dir,'notes.txt');
+  mkdirSync(dir);
+  const check=path=>invokeTool('get_file_info',{path,exists_only:true});
+  const absent=await check(file);
+  assert.equal(isError(absent),false);
+  assert.deepEqual(JSON.parse(body(absent)),{exists:false});
+  assert.equal(existsSync(file),false);
+  for(const name of ['get_file_info','read_file','list_directory']){
+    const failure=await invokeTool(name,{path:file});
+    assert.equal(isError(failure),true);
+    assert.match(body(failure),/not found/i);
+  }
+  writeFileSync(file,'private contents\n');
+  assert.deepEqual(JSON.parse(body(await check(file))),{exists:true,type:'file'});
+  assert.deepEqual(JSON.parse(body(await check(dir))),{exists:true,type:'directory'});
+  const info=JSON.parse(body(await invokeTool('get_file_info',{path:file,exists_only:false})));
+  assert.equal(info.type,'file');
+  assert.equal(info.size,17);
+  assert.equal(isError(await invokeTool('get_file_info',{path:file,exists_only:'false'})),true);
+  assert.equal(isError(await invokeTool('get_file_info',{path:file,exists_only:true},{isolatedFiles:true})),true);
+  assert.equal(isError(await invokeTool('get_file_info',{path:file,exists_only:true},{signal:AbortSignal.abort()})),true);
+});
+
+test('patch errors teach the accepted format and keep the original file', async()=>{
+  const path=join(root,'patch-format-example.txt');
+  writeFileSync(path,'before\n');
+  const malformed=await invokeTool('apply_patch',{path,patch:'*** Begin Patch\n*** Update File: example.txt\n@@\n-before\n+after\n*** End Patch'});
+  assert.equal(isError(malformed),true);
+  assert.match(body(malformed),/@@ -1,1 \+1,1 @@/);
+  assert.match(body(malformed),/edit_block/);
+  assert.equal(readFileSync(path,'utf8'),'before\n');
+  const preview=await invokeTool('apply_patch',{path,dry_run:true,patch:'@@ -1,1 +1,1 @@\n-before\n+after\n'});
+  assert.equal(isError(preview),false,body(preview));
+  assert.equal(readFileSync(path,'utf8'),'before\n');
+});

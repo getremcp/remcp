@@ -136,11 +136,12 @@ export const coreToolDefinitionsPart1 = [
   {
     name: 'get_file_info',
     title: 'Get file info',
-    description: 'Return metadata for a file or directory: type, size, timestamps, permissions, and for small text files the line count.',
+    description: 'Inspect a known file or directory. Use exists_only for an optional path. For uncertain names list the known parent once with list_directory. Normal metadata includes size, timestamps, permissions and small text file line counts.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Absolute path to inspect.' },
+        exists_only: { type: 'boolean', description: 'For existence checks only. Returns exists and, when present, type without reading file contents. A missing path returns exists=false. Access errors remain errors. Default false.' },
       },
       required: ['path'],
       additionalProperties: false,
@@ -200,7 +201,7 @@ export const coreToolDefinitionsPart1 = [
     inputSchema: {
       type: 'object',
       properties: {
-        patch: { type: 'string', description: 'Unified diff, including ---/+++ headers and @@ hunks.' },
+        patch: { type: 'string', description: 'Unified diff with numbered hunks such as @@ -1,1 +1,1 @@. Include ---/+++ headers unless path is supplied. Prefix old lines with -, new lines with + and context with a space.' },
         path: { type: 'string', description: 'Apply every hunk to this file, ignoring the patch headers.' },
         dry_run: { type: 'boolean', description: 'Report the diff without writing. Default false.' },
       },

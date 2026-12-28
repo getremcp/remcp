@@ -1,8 +1,8 @@
 {
-  "version": "0.2.323",
-  "title": "Faster detection of a silent connection during device requests.",
+  "version": "0.2.324",
+  "title": "Check for optional files without reading their contents.",
   "changes": [
-    "After a request, the paired agent checks the relay every three seconds for about 30 seconds. Two missed probes trigger a fresh connection. Further requests extend the active window without postponing a check. Idle agents keep their usual interval.",
-    "The agent waits for an outgoing file or screenshot to drain before checking for missed replies. A stalled send queue is bounded. Reconnecting does not repeat the device command."
+    "Ask get_file_info with exists_only set to true to check one path. A missing path returns exists=false. Access errors and ordinary metadata lookups keep their existing error behavior.",
+    "File tools now suggest listing a known parent for uncertain names. Patch errors include a numbered unified diff example and a preview option."
   ]
 }

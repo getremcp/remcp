@@ -1,19 +1,12 @@
 import path from 'node:path';
-import os from 'node:os';
-import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import { access, chmod, chown, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
 import { liveConfig, runtimeConfig } from '../config.mjs';
 import { documentKind } from '../documents.mjs';
 import {isolatedFileDirectory} from './isolated-file-directory.mjs';
 import { extractDocumentText } from '../document-text-task.mjs';
-import { diffStats, unifiedDiff } from '../diff.mjs';
 import { describeFilesystemFailure } from '../permissions.mjs';
-import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
-import { applyHunks, parseUnifiedDiff } from '../patch.mjs';
-import { countEvent, recordEvent } from '../telemetry.mjs';
 import {validIsolatedPath} from './isolated-file-path.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled } from '../util.mjs';
 
@@ -126,7 +119,7 @@ export async function readTextFile(absolute, options = {}) {
   let opened;
   try { opened = await readRegularBuffer(absolute, MAX_INLINE_FILE_BYTES, options); }
   catch (error) {
-    if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}`);
+    if (error?.code === 'ENOENT') fail(`File not found: ${displayPath(absolute)}. Verify the name with list_directory on the known parent before retrying.`);
     throw error;
   }
   const { info, buffer } = opened;
@@ -451,6 +444,10 @@ export async function getPathInfo(absolute) {
 }
 
 export async function getFileInfoTool(args, extra = {}) {
+  const probe = args.exists_only === true;
+  if (args.exists_only !== undefined && typeof args.exists_only !== 'boolean') fail('exists_only must be a boolean');
+  if (probe && extra.isolatedFiles === true) fail('Existence checks are unavailable in isolated file mode');
+  throwIfCancelled(extra.signal);
   const absolute = await resolveSafePath(args.path);
   if(extra.isolatedFiles===true&&(absolute!==args.path||!validIsolatedPath(args.path)))fail("Isolated file path must match exactly");
   let opened;
@@ -459,11 +456,17 @@ export async function getFileInfoTool(args, extra = {}) {
     // parent-alias policy. Internal mutation callers and isolated reads stay strict.
     opened = await openPathForInfo(absolute, { allowParentAlias: extra.isolatedFiles !== true });
   } catch (error) {
+    throwIfCancelled(extra.signal);
+    // Only an explicit probe can report absence. Root checks, link policy,
+    // permission failures and ordinary metadata calls keep their errors.
+    if (probe && error?.code === 'ENOENT') return text(JSON.stringify({exists:false}));
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') fail(`Path not found: ${displayPath(absolute)}`);
     throw error;
   }
   const { info } = opened;
   try {
+    throwIfCancelled(extra.signal);
+    if (probe) return text(JSON.stringify({exists:true,type:info.isDirectory()?'directory':info.isFile()?'file':'special'}));
     if(extra.isolatedFiles===true){
       assertIsolatedLinkCount(info);
       const before=await assertIsolatedDescriptor(absolute,opened.handle);

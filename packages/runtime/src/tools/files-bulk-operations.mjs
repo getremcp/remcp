@@ -248,7 +248,7 @@ export async function applyPatchTool(args, extra = {}) {
   const dryRun = args.dry_run === true;
   const forcePath = typeof args.path === 'string' && args.path.trim() ? args.path : null;
   const files = parseUnifiedDiff(patch);
-  if (!files.length) fail('patch does not contain any @@ hunks');
+  if (!files.length) fail('patch does not contain any @@ hunks. For one exact change use edit_block. For a unified diff pass path and a numbered hunk such as @@ -1,1 +1,1 @@\n-before\n+after. Preview with dry_run first.');
   if (files.some(file => file.hunks.some(hunk => !validHunkCounts(hunk)))) fail('Invalid patch hunk counts; regenerate the unified diff');
   if(forcePath&&files.length!==1)fail('A single explicit path cannot be used for multiple patched files');
   const results=[],errors=[],plans=[],seen=new Set(),identities=new Set();

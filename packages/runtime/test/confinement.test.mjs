@@ -90,3 +90,14 @@ test('explicit image, binary, hash and metadata reads cannot resolve a parent al
     assert.doesNotMatch(body(result),/iVBORw0KGgo=/);
   }
 });
+
+test('existence probes never treat denied lookups or a disallowed parent as missing',async()=>{
+  for(const path of [join(outside,'secret.txt'),join(outside,'absent.txt'),join(inside,'escape','absent.txt'),join(inside,'escape')]){
+    const result=await invokeTool('get_file_info',{path,exists_only:true});
+    assert.equal(isError(result),true);
+    assert.doesNotMatch(body(result),/"exists"\s*:/);
+  }
+  const missing=await invokeTool('get_file_info',{path:join(inside,'absent.txt'),exists_only:true});
+  assert.equal(isError(missing),false,body(missing));
+  assert.deepEqual(JSON.parse(body(missing)),{exists:false});
+});

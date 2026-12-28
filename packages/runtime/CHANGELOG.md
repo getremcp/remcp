@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.324 — 2026-12-28
+
+- Add an optional exists_only mode to get_file_info. Return a boolean and the type for an existing path without reading its contents. Keep isolated file grants unchanged.
+- Improve guidance for missing text files and patches without numbered hunks.
+
 ## 0.2.323 — 2026-12-28
 
 - Keep the runtime paired with the 0.2.323 client. Active connection checks run in the agent, with no change to tool permissions or file formats.
