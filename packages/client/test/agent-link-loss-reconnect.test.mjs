@@ -260,3 +260,92 @@ test('established socket revocation closes the owned runtime and cancels in-flig
   assert.equal(pending.signal.aborted,true);
   await sleep(850);assert.equal(connected,1);assert.equal(stopped,1);assert.equal(parked,1);
 });
+
+test('a busy silent link gets two fast probes without delaying the deadline or replaying a request', async t => {
+  const wss = await server(t, { autoPong:false });
+  let calls = 0, pings = 0;
+  const client = makeClient(wss.address().port, { heartbeatIntervalMs:15000, respond:()=>{ calls++; } });
+  t.after(() => client.shutdown());
+  const connected = once(wss,'connection');
+  client.controller.connect();
+  const [peer] = await connected;
+  await until(() => client.getSocket()?.readyState === 1);
+  peer.on('ping', () => { pings++; });
+  t.mock.timers.enable({apis:['setTimeout']});
+  peer.send(JSON.stringify({type:'request',id:'first'}));
+  await until(() => calls === 1);
+  t.mock.timers.tick(2500);
+  peer.send(JSON.stringify({type:'request',id:'second'}));
+  await until(() => calls === 2);
+  t.mock.timers.tick(500);
+  await until(() => pings === 1);
+  t.mock.timers.tick(3000);
+  await until(() => pings === 2);
+  assert.equal(client.getSocket()?.readyState,1);
+  t.mock.timers.tick(3000);
+  await until(() => client.getSocket() === null);
+  const replacement = once(wss,'connection');
+  t.mock.timers.tick(1000);
+  const [fresh] = await replacement;
+  await until(() => client.getSocket()?.readyState === 1);
+  fresh.send(JSON.stringify({type:'request',id:'fresh'}));
+  await until(() => calls === 3);
+  assert.equal(pings,2);
+  assert.equal(calls,3);
+  client.shutdown();
+  t.mock.timers.reset();
+});
+
+test('busy probes respect outbound backpressure, then return to idle cadence after a healthy transfer', async t => {
+  const wss = await server(t);
+  let calls = 0, pongs = 0;
+  const client = makeClient(wss.address().port, { heartbeatIntervalMs:15000, respond:()=>{ calls++; } });
+  t.after(() => client.shutdown());
+  const connected = once(wss,'connection');
+  client.controller.connect();
+  const [peer] = await connected;
+  await until(() => client.getSocket()?.readyState === 1);
+  const socket = client.getSocket();
+  socket.on('pong',()=>{ pongs++; });
+  t.mock.timers.enable({apis:['setTimeout']});
+  peer.send(JSON.stringify({type:'request',id:'large'}));
+  await until(() => calls === 1);
+  Object.defineProperty(socket,'bufferedAmount',{configurable:true,value:524288});
+  for(let i=0;i<4;i++)t.mock.timers.tick(3000);
+  assert.equal(socket.readyState,1);
+  assert.equal(pongs,0);
+  delete socket.bufferedAmount;
+  for(let i=1;i<=6;i++){
+    t.mock.timers.tick(3000);
+    await until(() => pongs === i);
+  }
+  t.mock.timers.tick(14999);
+  await sleep(30);
+  assert.equal(pongs,6);
+  t.mock.timers.tick(1);
+  await until(() => pongs === 7);
+  client.shutdown();
+  t.mock.timers.reset();
+});
+
+test('a permanently blocked response cannot suppress reconnect indefinitely', async t => {
+  const wss = await server(t);
+  let calls = 0;
+  const client = makeClient(wss.address().port, { heartbeatIntervalMs:15000, respond:()=>{ calls++; } });
+  t.after(() => client.shutdown());
+  const connected = once(wss,'connection');
+  client.controller.connect();
+  const [peer] = await connected;
+  await until(() => client.getSocket()?.readyState === 1);
+  const socket = client.getSocket();
+  t.mock.timers.enable({apis:['setTimeout']});
+  peer.send(JSON.stringify({type:'request',id:'stalled'}));
+  await until(() => calls === 1);
+  Object.defineProperty(socket,'bufferedAmount',{configurable:true,value:524288});
+  for(let i=0;i<9;i++)t.mock.timers.tick(3000);
+  assert.equal(socket.readyState,1);
+  t.mock.timers.tick(3000);
+  await until(() => client.getSocket() === null);
+  client.shutdown();
+  t.mock.timers.reset();
+});

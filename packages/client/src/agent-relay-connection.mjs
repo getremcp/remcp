@@ -150,12 +150,54 @@ export function createAgentRelayConnection({
       handshakeTimeout,
     });
     activeSocket = ws;
+    // After an RPC the relay can lose its return path without a close frame.
+    // Probe for 30 seconds at most after the last request. Keep one timer per
+    // socket and the ordinary idle cadence for the rest of the fleet.
+    const activeInterval = Math.min(heartbeatInterval, 3000);
+    let activeTicks = 0;
+    let blockedMs = 0, queuedBytes = 0;
     let heartbeatTimer = null;
     let awaitingPong = false;
     let missedPongTicks = 0;
     function clearHeartbeat() {
-      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (heartbeatTimer) clearTimeout(heartbeatTimer);
       heartbeatTimer = null;
+    }
+    function scheduleHeartbeat() {
+      const delay = activeTicks ? activeInterval : heartbeatInterval;
+      heartbeatTimer = setTimeout(() => {
+        if (activeSocket !== ws || isStopping() || ws.readyState !== WebSocket.OPEN) return;
+        if (!enforceActivePolicy(ws)) return;
+        // Keep the fast deadline for the last pong, including its retry.
+        if (activeTicks > 1) activeTicks--;
+        // A ping queued behind an image cannot establish a missed pong.
+        // Bound a completely blocked writer without piling up control frames.
+        if (ws.bufferedAmount > 0) {
+          blockedMs = ws.bufferedAmount < queuedBytes ? 0 : blockedMs + delay;
+          queuedBytes = ws.bufferedAmount;
+          awaitingPong = false;
+          missedPongTicks = 0;
+          if (blockedMs < heartbeatInterval * HEARTBEAT_MAX_MISSED_TICKS) {
+            scheduleHeartbeat();
+            return;
+          }
+        } else {
+          blockedMs = queuedBytes = 0;
+        }
+        if (blockedMs || (awaitingPong && ++missedPongTicks >= HEARTBEAT_MAX_MISSED_TICKS)) {
+          console.error('ReMCP relay heartbeat timeout; terminating stale connection.');
+          ws.terminate();
+          return;
+        }
+        awaitingPong = true;
+        try { ws.ping(); } catch {
+          console.error('ReMCP relay ping failed; terminating stale connection.');
+          ws.terminate();
+          return;
+        }
+        scheduleHeartbeat();
+      }, delay);
+      heartbeatTimer.unref?.();
     }
     clearActiveHeartbeat = clearHeartbeat;
     // The ws client leaves cleanup/retry to the caller when an unexpected-response listener exists.
@@ -205,25 +247,7 @@ export function createAgentRelayConnection({
         reconnectTimer = null;
       }
       setReconnects(0);
-      // A network switch can strand a TCP/WebSocket session without close or error.
-      // Probe relay liveness client-side and terminate a stale socket to reconnect.
-      heartbeatTimer = setInterval(() => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        if(!enforceActivePolicy(ws))return;
-        if (awaitingPong && ++missedPongTicks >= HEARTBEAT_MAX_MISSED_TICKS) {
-          console.error('ReMCP relay heartbeat timeout; terminating stale connection.');
-          ws.terminate();
-          return;
-        }
-        awaitingPong = true;
-        // Retry a missing pong once; the next missed tick still forces a
-        // bounded reconnect instead of retaining an indefinitely stale socket.
-        try { ws.ping(); } catch {
-          console.error('ReMCP relay ping failed; terminating stale connection.');
-          ws.terminate();
-        }
-      }, heartbeatInterval);
-      heartbeatTimer.unref?.();
+      scheduleHeartbeat();
       sendRelayMessage(ws, {
         type: 'hello',
         deviceId,
@@ -248,6 +272,11 @@ export function createAgentRelayConnection({
       if (activeSocket !== ws) return;
       awaitingPong = false;
       missedPongTicks = 0;
+      if (activeTicks === 1 && heartbeatTimer) {
+        activeTicks = 0;
+        clearHeartbeat();
+        scheduleHeartbeat();
+      }
     });
     ws.on('message', raw => {
       if (activeSocket !== ws || !enforceActivePolicy(ws)) return;
@@ -260,7 +289,18 @@ export function createAgentRelayConnection({
           ? message.reason : 'transient';
         return;
       }
-      if (message?.type === 'request') void respond(ws, message);
+      if (message?.type === 'request') {
+        // More requests extend the active window but never postpone a probe.
+        if (heartbeatTimer && heartbeatInterval > activeInterval) {
+          const wasIdle = !activeTicks;
+          activeTicks = 11; // Ten probes and a final acknowledgement.
+          if (wasIdle) {
+            clearHeartbeat();
+            scheduleHeartbeat();
+          }
+        }
+        void respond(ws, message);
+      }
       if (message?.type === 'cancel' && message.id) {
         const controller = inFlight.get(message.id);
         if (controller) controller.abort();

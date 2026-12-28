@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.323 — 2026-12-28
+
+- Keep the runtime paired with the 0.2.323 client. Active connection checks run in the agent, with no change to tool permissions or file formats.
+
 ## 0.2.322 — 2026-12-28
 
 - Allow the Windows notification process to finish displaying a popup for the requested 1 to 60 seconds. Keep the existing five-second default and propagate launch errors without retrying.

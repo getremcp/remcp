@@ -1,7 +1,8 @@
 {
-  "version": "0.2.322",
-  "title": "Windows desktop notification timing.",
+  "version": "0.2.323",
+  "title": "Faster detection of a silent connection during device requests.",
   "changes": [
-    "A notification set to stay on screen for 15 to 60 seconds can now run for the requested duration without hitting the default PowerShell timeout. The timer includes a bounded startup margin. ReMCP still sends the notification only once."
+    "After a request, the paired agent checks the relay every three seconds for about 30 seconds. Two missed probes trigger a fresh connection. Further requests extend the active window without postponing a check. Idle agents keep their usual interval.",
+    "The agent waits for an outgoing file or screenshot to drain before checking for missed replies. A stalled send queue is bounded. Reconnecting does not repeat the device command."
   ]
 }
