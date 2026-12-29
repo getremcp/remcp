@@ -119,3 +119,12 @@ test('stale handles and disabled CDP keep bounded actionable telemetry categorie
  assert.equal(classifyRuntimeToolError(searchError,'read_file'),'tool_error');
  assert.equal(classifyRuntimeToolError(new Error('Browser control is disabled for remote runtime; set REMCP_BROWSER_REMOTE_ENABLED=1 only on a trusted local runtime'),'browser_tabs'),'blocked');
 });
+
+test('actual malformed patch guidance remains an invalid input event', async () => {
+  const { applyPatchTool } = await import('../src/tools/files-bulk-operations.mjs');
+  await assert.rejects(applyPatchTool({ patch: '*** Begin Patch\n@@\n-old\n+new\n*** End Patch', dry_run: true }), error => {
+    assert.equal(classifyRuntimeToolError(error, 'apply_patch'), 'invalid_input');
+    assert.equal(classifyRuntimeToolError(error, 'read_file'), 'tool_error');
+    return true;
+  });
+});

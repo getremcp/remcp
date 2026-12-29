@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.325 — 2026-12-29
+
+- Include hasMore in the initial terminal result. Report unread pages and output still draining after exit without advancing the cursor a second time.
+- Keep missing numbered patch hunks classified as invalid input and separate the preview instructions from the example.
+
 ## 0.2.324 — 2026-12-28
 
 - Add an optional exists_only mode to get_file_info. Return a boolean and the type for an existing path without reading its contents. Keep isolated file grants unchanged.

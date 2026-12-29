@@ -205,12 +205,12 @@ export const coreToolDefinitionsPart2 = [
   {
     name: 'start_process',
     title: 'Start process',
-    description: 'Run a shell command, script, build, test suite, or terminal server and return its initial output. Prefer dedicated semantic tools for jobs they already cover: launch_app for GUI apps, service for service-manager operations, power_action for lock/sleep/restart/shutdown, network for routine network inspection/tests, event_log for OS logs, installed_apps for software inventory, environment for environment facts, and open_path/reveal_path for opening or revealing files. The process keeps running so read_process_output or interact_with_process can be used later.',
+    description: 'Run a shell command, script, build, test suite, or terminal server and return its initial output. Prefer dedicated semantic tools for jobs they already cover: launch_app for GUI apps, service for service-manager operations, power_action for lock/sleep/restart/shutdown, network for routine network inspection/tests, event_log for OS logs, installed_apps for software inventory, environment for environment facts, and open_path/reveal_path for opening or revealing files. If exited is true and hasMore is false, the result is complete. Otherwise keep the returned pid on this computer for read_process_output.',
     inputSchema: {
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Shell command to run.' },
-        timeout_ms: { type: 'number', description: 'How long to wait for initial output before returning, in milliseconds. Default 1000.' },
+        timeout_ms: { type: 'number', description: 'How long to wait for initial output before returning, in milliseconds. Default 500.' },
       },
       required: ['command'],
       additionalProperties: false,
@@ -222,7 +222,7 @@ export const coreToolDefinitionsPart2 = [
   {
     name: 'read_process_output',
     title: 'Read process output',
-    description: 'Read buffered output from a session started with start_process. Without an offset it returns output produced since the previous read.',
+    description: 'Use a pid from start_process or list_sessions on this computer. Omit offset for new output. Stop polling once exited is true and hasMore is false. If the session is missing, refresh list_sessions once before any further read.',
     inputSchema: {
       type: 'object',
       properties: {

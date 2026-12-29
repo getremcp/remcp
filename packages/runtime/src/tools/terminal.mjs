@@ -133,6 +133,10 @@ async function waitForInitialOutput(session, timeoutMs, signal) {
   }
 }
 
+function hasMoreOutput(session) {
+  return hasNewOutput(session) || (session.exited && session.outputPending);
+}
+
 export async function startProcessTool(args, extra = {}) {
   throwIfAborted(extra.signal);
   const command = requireString(args.command, 'command');
@@ -195,10 +199,13 @@ export async function startProcessTool(args, extra = {}) {
   const page = readNewOutput(session, 200, 32 * 1024, outputPageBudget(warning));
   const partial = session.lastPartialRead ? page.pop() : '';
   const output = page.join('\n');
-  const rendered = [warning, headline, output, partial].filter(Boolean).join('\n');
+  const hasMore = hasMoreOutput(session);
+  const next = hasMore ? 'Continue with read_process_output on the same computer and pid.' : '';
+  const rendered = [warning, headline, next, output, partial].filter(Boolean).join('\n');
   const status = describeSession(session);
   return terminalStructured({
     ...status,
+    hasMore,
     command,
     output,
     ...(partial ? { partial } : {}),
@@ -252,7 +259,7 @@ export async function readProcessOutputTool(args, extra = {}) {
     range,
     output,
     explicitOffset:hasOffset,
-    hasMore:!hasOffset && (hasNewOutput(session) || (session.exited && session.outputPending)),
+    hasMore:!hasOffset && hasMoreOutput(session),
   }, `${header}\n${output}`);
 }
 

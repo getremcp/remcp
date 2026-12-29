@@ -7,6 +7,8 @@ const TIMEOUT_CODES = new Set(['ETIMEDOUT', 'ETIME']);
 const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH']);
 const STORAGE_CODES = new Set(['ENOSPC', 'EDQUOT']);
 
+export const MISSING_HUNK_GUIDANCE = 'patch does not contain any @@ hunks. For one exact change use edit_block. For a unified diff pass path and preview with dry_run. Example:\n@@ -1,1 +1,1 @@\n-before\n+after';
+
 export function classifyRuntimeToolError(error, toolName = '') {
   const code = typeof error?.code === 'string' ? error.code.toUpperCase() : '';
   const message = typeof error?.message === 'string' ? error.message.slice(0, 2048).toLowerCase() : '';
@@ -46,6 +48,7 @@ export function classifyRuntimeToolError(error, toolName = '') {
   if (error instanceof ToolError) {
     if(['edit_block','apply_patch'].includes(toolName)&&message==='file changed since the edit was prepared; read it again')return 'busy';
     if (toolName === 'apply_patch') {
+      if (error.message === MISSING_HUNK_GUIDANCE) return 'invalid_input';
       if (message === 'patch context was not found') return 'not_found';
       if (/^(?:invalid patch hunk counts; regenerate the unified diff|patch target path is required|new-file patch target already exists|unsafe relative path in paired git diff headers; pass an explicit path|patch does not contain any @@ hunks|patch must be a unified diff|patch deletion is unsupported; use delete_path explicitly|patch rename or unsupported git headers; use an explicit file operation|a single explicit path cannot be used for multiple patched files|duplicate patch target; combine its hunks into one file section)$/.test(message)) return 'invalid_input';
     }

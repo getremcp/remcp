@@ -1,8 +1,8 @@
 {
-  "version": "0.2.324",
-  "title": "Check for optional files without reading their contents.",
+  "version": "0.2.325",
+  "title": "Know when terminal output is complete.",
   "changes": [
-    "Ask get_file_info with exists_only set to true to check one path. A missing path returns exists=false. Access errors and ordinary metadata lookups keep their existing error behavior.",
-    "File tools now suggest listing a known parent for uncertain names. Patch errors include a numbered unified diff example and a preview option."
+    "The first start_process result now includes hasMore. Once exited is true and hasMore is false, there is no more output to request. Continue reading a large result with the original session pid on the same computer.",
+    "Missing session handles and invalid patch input now have clearer diagnostic categories. The patch example can be copied without including instructions in the replacement text."
   ]
 }

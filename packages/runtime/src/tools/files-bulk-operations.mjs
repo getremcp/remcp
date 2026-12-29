@@ -12,7 +12,7 @@ import { describeFilesystemFailure } from '../permissions.mjs';
 import { capturePortalScreenshot, isWaylandSession } from '../screenshot-portal.mjs';
 import { applyHunks, parseUnifiedDiff, patchTarget, validHunkCounts } from '../patch.mjs';
 import { countEvent, recordEvent } from '../telemetry.mjs';
-import { annotateResultFailures } from '../error-classes.mjs';
+import { annotateResultFailures, MISSING_HUNK_GUIDANCE } from '../error-classes.mjs';
 import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, image, isInsideRoot, looksBinary, multi, pageLines, resolveSafePath, splitLines, text, throwIfCancelled, truncate, ToolError } from '../util.mjs';
 
 
@@ -248,7 +248,7 @@ export async function applyPatchTool(args, extra = {}) {
   const dryRun = args.dry_run === true;
   const forcePath = typeof args.path === 'string' && args.path.trim() ? args.path : null;
   const files = parseUnifiedDiff(patch);
-  if (!files.length) fail('patch does not contain any @@ hunks. For one exact change use edit_block. For a unified diff pass path and a numbered hunk such as @@ -1,1 +1,1 @@\n-before\n+after. Preview with dry_run first.');
+  if (!files.length) fail(MISSING_HUNK_GUIDANCE);
   if (files.some(file => file.hunks.some(hunk => !validHunkCounts(hunk)))) fail('Invalid patch hunk counts; regenerate the unified diff');
   if(forcePath&&files.length!==1)fail('A single explicit path cannot be used for multiple patched files');
   const results=[],errors=[],plans=[],seen=new Set(),identities=new Set();

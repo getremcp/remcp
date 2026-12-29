@@ -274,3 +274,21 @@ test('interaction pages an oversized backlog without hiding the new response',as
   assert.equal(got,backlog+' answer');
  }finally{markProcessExited(s,0,null);applyLiveConfig('maxOutputBytes',previous);}
 });
+
+test('start reports unread pages and a terminal read reports when to stop', async () => {
+  const command = portableCommand("printf '%s\\n' " + 'x '.repeat(225), "process.stdout.write('x\\n'.repeat(225))");
+  const started = await invokeTool('start_process', { command, timeout_ms: 5000 });
+  assert.equal(isError(started), false, body(started));
+  const first = started.structuredContent;
+  assert.equal(first.hasMore, true);
+  assert.match(body(started), /read_process_output/);
+  const pages = [first.output];
+  let page = first;
+  for (let i=0; i<20 && (!page.exited || page.hasMore); i++) {
+    page = (await invokeTool('read_process_output', { pid:first.pid, timeout_ms:500 })).structuredContent;
+    if (page.output) pages.push(page.output);
+  }
+  assert.equal(page.exited, true);
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(pages.join('\n').split('\n'), Array(225).fill('x'));
+});

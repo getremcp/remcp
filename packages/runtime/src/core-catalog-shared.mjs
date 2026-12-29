@@ -39,6 +39,7 @@ export const START_PROCESS_OUTPUT_SCHEMA = terminalOutputSchema({
   command:{ type:'string' },
   output:{ type:'string' },
   partial:{ type:'string' },
+  hasMore:{ type:'boolean', description:'Unread output remains or the exited process is still draining. Stop once exited is true and hasMore is false.' },
   warning:{ type:'string' },
 }, ['command','output']);
 export const READ_PROCESS_OUTPUT_SCHEMA = terminalOutputSchema({
