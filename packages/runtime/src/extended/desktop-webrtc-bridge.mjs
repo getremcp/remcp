@@ -47,10 +47,10 @@ function stopStatePath(env){
   const dir=env.REMCP_RUNTIME_CONFIG_DIR||path.join(os.homedir(),'.config','remcp');
   return path.join(dir,STOP_TOMBSTONE);
 }
-// A confirmed worker exit is native Stop evidence. Persist only the exact
-// session ID in the owner-private runtime config so an agent restart can
-// idempotently answer a late Stop for that same session. A failed or
-// unconfirmed Stop never writes this file and remains fail-closed.
+// A legacy local Stop tombstone records attached stdio closure only.
+// Persist the exact session ID so an agent restart can answer that same
+// session. An unconfirmed closure never writes this file. This is not
+// independent evidence of OS capture or descendant-process cessation.
 function trustedStopTombstone(filename,platform){
   try{
     if(!filename||!path.isAbsolute(filename)||!existsSync(filename))return null;
@@ -124,7 +124,7 @@ export function createDesktopWebRtcBridge({
   let child=null, current=null, active=false, started=0, seen=0;
   let stdout='', sequence=0, clock=null, pendingExit=null,offerGeneration=0;
   let lastExitedSession=readStopTombstone(stopStateFile,platform),inputEnabled=false,inputStopping=false,inputEpoch='',stopRequest=null,controlPeer=null;
-  const waits=new Map();
+  const waits=new Map(),exitedChildren=new WeakSet();
 
   function rejectWaits(){
     for(const pending of waits.values()){
@@ -134,9 +134,9 @@ export function createDesktopWebRtcBridge({
     waits.clear();
   }
   // A SIGTERM request or stdio Stop ACK is NOT evidence of process exit.
-  // Hold a local admission fence until the kernel reports the child exit.
-  // This covers the direct child only, not escaped descendants: production
-  // still requires separate verified process-tree containment.
+  // Hold the legacy local admission fence until attached stdio closes.
+  // Local drain cannot prove that descendants or OS capture stopped:
+  // production still requires separately verified containment and Stop.
   function shutdown(alreadyExited=false){
     if(clock){clearIntervalFn(clock);clock=null;}
     const target=child,session=current;
@@ -160,10 +160,10 @@ export function createDesktopWebRtcBridge({
       confirmExit(true);
     };
     // Node may emit error + close without exit when spawning the worker fails.
-    // An exit event alone proves only the direct launcher died: a capture
-    // descendant may still hold the inherited stdout pipe. Require close
-    // after all attached stdio drains on ALL platforms, including POSIX.
-    // This remains weaker than independently verified cgroup/pidfd Stop.
+    // A direct launcher exit does not establish descendant cessation.
+    // Require close after attached stdio drains on all platforms, including
+    // POSIX; this is only an observation of local stdio closure.
+    // Independent process-tree and OS capture Stop proof remains separate.
     target.once('close',onExit);
     if(alreadyExited){
       onExit();
@@ -175,10 +175,10 @@ export function createDesktopWebRtcBridge({
         try{target.stdin.end();}catch{}
       }
       escalation=setTimeout(()=>{
-        if(pendingExit!==marker)return;
-        // Windows' system taskkill /T /F terminates the parent AND children.
-        // The PID must come directly from this previously verified spawn.
-        // On failure retain the local quarantine rather than granting Stop.
+        if(pendingExit!==marker||exitedChildren.has(target)||target.exitCode!=null||target.signalCode!=null)return;
+        // Never dispatch numeric taskkill after an observed launcher exit.
+        // Keep quarantine: descendants may still hold stdio or media.
+        // A live PID check is mitigation, not an independently held job.
         try{
           void Promise.resolve(killProcessTree(target.pid,{env})).catch(()=>false);
         }catch{
@@ -188,7 +188,7 @@ export function createDesktopWebRtcBridge({
       escalation.unref?.();
     }else{
       // Only signal the child spawned by this bridge. SIGKILL is a bounded
-      // escalation, not a Stop proof: never release the fence without exit.
+      // escalation, not a Stop proof: retain the fence until local drain.
       escalation=setTimeout(()=>{
         if(pendingExit!==marker)return;
         try{target.kill('SIGKILL');}catch{}
@@ -319,7 +319,7 @@ export function createDesktopWebRtcBridge({
     // Exit never clears the Stop fence; the OS may still have descendants
     // holding stdio. Even after close a separate containment proof is needed
     // before production native-capture Stop can be considered verified.
-    worker.once('exit',()=>{if(child===worker&&!frozenExe)shutdown();});
+    worker.once('exit',()=>{exitedChildren.add(worker);if(child===worker&&!frozenExe)shutdown();});
     worker.once('close',()=>{if(child===worker)shutdown(true);});
   }
 
@@ -439,7 +439,7 @@ export function createDesktopWebRtcBridge({
         const reply=await send('stop',sid,{},4000);
         if(reply.sessionId!==sid)throw new Error('Invalid WebRTC stop acknowledgement');
       }catch{
-        // Native exit, not the stdio acknowledgement, proves media Stop.
+        // A stdio acknowledgement alone does not clear the local Stop fence.
       }
       exited=shutdown();
     }else if(!child&&current===null&&

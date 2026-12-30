@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.326 — 2026-12-30
+
+- Skip delayed Windows process-tree termination after the original WebRTC launcher exits. Keep the existing admission block until its attached streams close.
+- Stream closure alone cannot confirm that every descendant or native capture source has stopped.
+
 ## 0.2.325 — 2026-12-29
 
 - Include hasMore in the initial terminal result. Report unread pages and output still draining after exit without advancing the cursor a second time.

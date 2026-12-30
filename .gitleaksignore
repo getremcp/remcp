@@ -99,3 +99,8 @@ c4d4fbef480e7fd414ec9db0c95bf6bd1eddee98:test/subscription-entitlements.test.mjs
 # commit/path/rule/line entries.
 f25a283ad66d149d0d6e0cbcffe5677b8de75805:src/billing/stripe-service.mjs:generic-api-key:69
 f25a283ad66d149d0d6e0cbcffe5677b8de75805:src/ai/hosted-budget-store.mjs:generic-api-key:61
+
+# Deterministic non-credential QA tuple literal in the isolated Redis packet
+# witness test from PR #3817. The value is a synthetic test reason/identifier,
+# never a credential; suppress only this exact historical commit/path/rule/line.
+085b1e2877e51dbd220e276143f5ac2d172f4150:test/test_webrtc_redis_capture_flush_qa.py:generic-api-key:149
