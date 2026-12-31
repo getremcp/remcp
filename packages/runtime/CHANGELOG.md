@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.327 — 2026-12-31
+
+- Align the runtime release version with the security-only client and hosted WebSocket dependency update. Native interop source and local runtime behavior are unchanged.
+
 ## 0.2.326 — 2026-12-30
 
 - Skip delayed Windows process-tree termination after the original WebRTC launcher exits. Keep the existing admission block until its attached streams close.

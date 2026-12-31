@@ -1,6 +1,6 @@
 {
   "name": "@remcp/remcp",
-  "version": "0.2.326",
+  "version": "0.2.327",
   "remcpWindowsInterop": 2,
   "remcpBuildProfile": "dllfree-source-release",
   "description": "ReMCP device client: pair a computer with ReMCP and run the outbound-only agent that hosts the local MCP runtime.",
@@ -28,7 +28,7 @@
     "@hpke/core": "1.10.1",
     "@modelcontextprotocol/server": "^2.3.0",
     "uqr": "0.1.3",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "repository": {
     "type": "git",

@@ -1,8 +1,8 @@
 {
-  "version": "0.2.326",
-  "title": "Avoid targeting an old Windows process ID during WebRTC Stop.",
+  "version": "0.2.327",
+  "title": "Update the WebSocket dependency for reviewed security advisories.",
   "changes": [
-    "The Windows pilot now skips delayed process termination after observing the launcher exit. This avoids targeting a different process that Windows assigned the same process ID.",
-    "If a child process still holds the media pipe open, ReMCP keeps the session blocked and reports that Stop is unconfirmed. A new session must wait for the pipe to close."
+    "Require ws 8.23.4 or newer compatible 8.x for the client and resolve 8.23.4 in the private and public release lockfiles, addressing four reviewed denial-of-service advisories.",
+    "This security-only maintenance release does not change Windows input permissions, hardware telemetry, or native helper source."
   ]
 }
