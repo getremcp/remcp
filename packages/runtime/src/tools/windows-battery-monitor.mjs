@@ -6,7 +6,8 @@ const run=promisify(execFile);
 const bounded=(v,max,min=0)=>Number.isInteger(v)&&v>=min&&v<=max?v:null;
 export function parseWindowsBatteryReport(input){
   let raw;try{raw=JSON.parse(input);}catch{return null;}
-  const statuses={Charging:'charging',Discharging:'discharging',Idle:'connected'};
+  // WinRT Idle means zero charge rate, not proof of external power.
+  const statuses={Charging:'charging',Discharging:'discharging',Idle:'idle'};
   const status=typeof raw?.status==='string'&&Object.hasOwn(statuses,raw.status)?statuses[raw.status]:null;
   if(!status)return null;
   const full=bounded(raw.full,1e8,1),design=bounded(raw.design,1e8,1),remaining=bounded(raw.remaining,1e8);

@@ -47,7 +47,7 @@ export async function startRuntimeMcpServer({ version, instructions, onError = (
       {
         capabilities: {
           tools: { listChanged: true },
-          experimental: isolatedFiles?{'remcp/isolated-file-read':{version:1}}:{ 'remcp/telemetry': { version: 1, optOut: true }, 'remcp/native-control-peer': { version: 1 }, 'remcp/native-direct-video': { version: 1 } },
+          experimental: isolatedFiles?{'remcp/isolated-file-read':{version:1}}:{ 'remcp/telemetry': { version: 1, optOut: true }, 'remcp/native-control-peer': { version: 1 }, 'remcp/native-direct-video': { version: 1 }, 'remcp/windows-target': { version: 1 } },
         },
         instructions,
         cacheHints: {

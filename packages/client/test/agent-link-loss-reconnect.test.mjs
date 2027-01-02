@@ -8,13 +8,20 @@ import { WebSocketServer } from 'ws';
 import { createAgentRelayConnection, relayRetryAfterDelay } from '../src/agent-relay-connection.mjs';
 
 async function until(predicate, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
     if (predicate()) return;
     await sleep(15);
   }
   assert.fail('connection condition not reached before timeout');
 }
+
+test('fixture deadlines tolerate a wall clock jump while waiting for reconnect',async t=>{
+  let time=Date.now(),ticks=0;
+  t.mock.method(Date,'now',()=>time+=60000);
+  await until(()=>++ticks===2,500);
+  assert.equal(ticks,2);
+});
 
 function makeClient(port, overrides = {}) {
   let stopping = false;

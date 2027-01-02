@@ -54,3 +54,68 @@ test('PDH GPU CSV uses busiest engine, independent dedicated/shared bytes, no ad
  assert.deepEqual(parseWindowsGpuTypeperf(csv(['(PDH-CSV 4.0)',engine(1,0),engine(1,0)],['time','5','6'])),[]);
  assert.deepEqual(parseWindowsGpuTypeperf(csv(['(PDH-CSV 4.0)',engine(1,0)],['time','NaN'])),[]);
 });
+
+test('actual AMD WDDM names containing spaces preserve the physical-engine aggregate',async()=>{
+ const {parseWindowsGpuTypeperf}=await import('../src/tools/native-gpu-monitor.mjs');
+ const row=(pid,eng,type,value)=>({Name:'pid_'+pid+'_luid_0x00000000_0x00001234_phys_0_eng_'+eng+'_engtype_'+type,UtilizationPercentage:value});
+ // Engine types observed on Radeon integrated graphics on Windows; synthetic counter values.
+ const rows=[row(1,0,'High Priority 3D',20),row(2,0,'High Priority 3D',30),row(1,1,'Video Codec 0',40),
+  row(1,2,'Compute 0',7),row(1,3,'Video JPEG 0',0),row(1,4,'Security 0',0),row(1,5,'Timer 0',0),
+  row(1,6,'High Priority Compute',0),row(1,7,'Video Decode 0',10)];
+ const raw=parseWindowsGpu(JSON.stringify(rows));
+ assert.equal(raw.length,1);
+ assert.equal(raw[0].loadPercent,50);
+ assert.equal(raw[0].source,'windows-wddm');
+ assert.equal(raw[0].temperatureCelsius,null);
+ assert.equal(raw[0].powerWatts,null);
+ assert.doesNotMatch(JSON.stringify(raw),/luid|pid_|1234|Priority|Video Codec/);
+ const prefix='\\\\QA\\GPU Engine(',suffix=')\\Utilization Percentage';
+ const mem='\\\\QA\\GPU Adapter Memory(luid_0x00000000_0x00001234_phys_0)\\';
+ const headers=['(PDH-CSV 4.0)',...rows.map(r=>prefix+r.Name+suffix),mem+'Dedicated Usage',mem+'Shared Usage'];
+ const data=['time',...rows.map(r=>String(r.UtilizationPercentage)),'1024','4096'];
+ const csv=(a,b)=>[a,b].map(r=>r.map(v=>'"'+v+'"').join(',')).join('\r\n');
+ const pdh=parseWindowsGpuTypeperf(csv(headers,data));
+ assert.equal(pdh.length,1);
+ assert.equal(pdh[0].loadPercent,50);
+ assert.equal(pdh[0].vramUsedBytes,1024);
+ assert.equal(pdh[0].sharedUsedBytes,4096);
+ assert.equal(pdh[0].vramTotalBytes,null);
+ assert.doesNotMatch(JSON.stringify(pdh),/luid|pid_|1234|Priority|Video Codec/);
+ // Both parsers fail closed for bad counters, rather than fabricating a lower load.
+ for(const bad of ['',' Compute','Compute ','Compute  0','Compute/0','Compute\t0','Compute\n','Compute 0\r','X'.repeat(65)]){
+  assert.deepEqual(parseWindowsGpu(JSON.stringify([...rows,row(1,8,bad,0)])),[]);
+ }
+ const duplicate={...rows[0],Name:rows[0].Name.toUpperCase()};
+ assert.deepEqual(parseWindowsGpu(JSON.stringify([...rows,duplicate])),[]);
+ assert.deepEqual(parseWindowsGpu(JSON.stringify([...rows,row(3,0,'High Priority 3D',60)])),[]);
+ assert.deepEqual(parseWindowsGpu(JSON.stringify([...rows,row(3,8,'Valid Engine',-1)])),[]);
+ assert.deepEqual(parseWindowsGpu(JSON.stringify([...rows,row(3,8,'Valid Engine','10')])),[]);
+ assert.deepEqual(parseWindowsGpu(JSON.stringify(Array.from({length:1025},(_,i)=>row(i,0,'3D',0)))),[]);
+ assert.deepEqual(parseWindowsGpuTypeperf(csv([...headers,prefix+duplicate.Name+suffix],[...data,'1'])),[]);
+});
+
+test('PDH duplicate instance indexes remain distinct measured instances, not separate physical engines',async()=>{
+ const {parseWindowsGpuTypeperf}=await import('../src/tools/native-gpu-monitor.mjs');
+ const base='pid_7_luid_0x00000000_0x00001234_phys_0_eng_0_engtype_High Priority 3D';
+ const other=base.replace('_eng_0_','_eng_1_');
+ const prefix='\\\\QA\\GPU Engine(',suffix=')\\Utilization Percentage';
+ const csv=(names,values)=>[
+  ['(PDH-CSV 4.0)',...names.map(n=>prefix+n+suffix)],
+  ['time',...values.map(String)]
+ ].map(r=>r.map(v=>'"'+v+'"').join(',')).join('\r\n');
+ // The unindexed name is first; #1 and #2 are distinct PDH counters with the
+ // same base name. Sum all three on the SAME physical engine, then take max.
+ const rows=parseWindowsGpuTypeperf(csv([base,base+'#1',base+'#2',other],[10,23,17,45]));
+ assert.equal(rows.length,1);assert.equal(rows[0].loadPercent,50);
+ assert.doesNotMatch(JSON.stringify(rows),/pid_|luid_|Priority|#1|#2/);
+ // Indexed names are a PDH path feature, not an unrestricted CIM name grammar.
+ assert.deepEqual(parseWindowsGpu(JSON.stringify([{Name:base+'#1',UtilizationPercentage:10}])),[]);
+ // No aliases for instance 0 or alternate spellings; no arbitrary suffixes.
+ for(const bad of ['#0','#01','#-1','#+1','#1025','#99999','#1#2','#one','#1 ','#1\n']){
+  assert.deepEqual(parseWindowsGpuTypeperf(csv([base,base+bad],[10,20])),[]);
+ }
+ assert.deepEqual(parseWindowsGpuTypeperf(csv([base,base+'#1',base.toUpperCase()+'#1'],[10,20,20])),[]);
+ // Distinct instance values must never inflate a physical engine past 100.
+ assert.deepEqual(parseWindowsGpuTypeperf(csv([base,base+'#1',base+'#2'],[70,25,10])),[]);
+ assert.equal(parseWindowsGpuTypeperf(csv([base,base+'#1'],[0,0]))[0].loadPercent,0);
+});

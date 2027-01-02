@@ -336,7 +336,7 @@ export async function typeText(args = {}) {
   if (method === 'keys' && typeof adapter.typeTextKeys === 'function') {
     const result = await adapter.typeTextKeys(value, resolvedArgs);
     if (pressEnter) await keyboard({ ...resolvedArgs, key:'ENTER' });
-    return jsonResult({ length:value.length, method:'keys', press_enter:pressEnter, ...(result?.backend ? { backend:result.backend } : {}) });
+    return jsonResult({ length:value.length, method:'keys', press_enter:pressEnter, ...(result?.backend==='SendInput'?{input_accepted:true,application_effect_verified:false}:{}), ...(result?.backend ? { backend:result.backend } : {}) });
   }
 
   let prior = null;
@@ -346,18 +346,20 @@ export async function typeText(args = {}) {
     prior = previous.content?.[0]?.text ?? '';
     priorReadable = true;
   } catch {}
+  let restored=false,pasteAccepted=false;
   try {
     await clipboard({ action:'write', text:value });
     await sleep(50);
-    await keyboard({ ...resolvedArgs, shortcut:process.platform === 'darwin' ? 'CMD+V' : 'CTRL+V' });
+    const paste=await keyboard({ ...resolvedArgs, shortcut:process.platform === 'darwin' ? 'CMD+V' : 'CTRL+V' });
+    pasteAccepted=paste?.structuredContent?.input_accepted===true;
     await sleep(75);
     if (pressEnter) await keyboard({ ...resolvedArgs, key:'ENTER' });
   } finally {
     if (priorReadable) {
-      try { await clipboard({ action:'write', text:prior }); } catch {}
+      try { await clipboard({ action:'write', text:prior }); restored=true; } catch {}
     }
   }
-  return jsonResult({ length:value.length, method:'clipboard_paste', clipboard_restored:priorReadable, press_enter:pressEnter });
+  return jsonResult({ length:value.length, method:'clipboard_paste', clipboard_restored:restored, ...(process.platform==='win32'?{input_accepted:pasteAccepted}:{}), application_effect_verified:false, press_enter:pressEnter });
 }
 
 export async function uiElementCenter(id, field) {
@@ -372,6 +374,7 @@ export async function uiElementCenter(id, field) {
 }
 
 export async function dragDrop(args = {}) {
+  if (args.windows_target !== undefined && process.platform !== 'win32') throw new Error('windows_target requires Windows');
   let fromX = Number(args.from_x), fromY = Number(args.from_y);
   let toX = Number(args.to_x), toY = Number(args.to_y);
   let fromNode = null;
@@ -391,7 +394,7 @@ export async function dragDrop(args = {}) {
   if (typeof adapter.dragDrop === 'function') {
     const result = await adapter.dragDrop({ ...args, from_x: fromX, from_y: fromY, to_x: toX, to_y: toY });
     if (!fromNode && !toNode) return result;
-    return jsonResult({ from: [fromX, fromY], to: [toX, toY], from_element: fromNode?.id || null, to_element: toNode?.id || null });
+    return jsonResult({ ...(process.platform==='win32'?{input_accepted:true,application_effect_verified:false}:{}), from: [fromX, fromY], to: [toX, toY], from_element: fromNode?.id || null, to_element: toNode?.id || null });
   }
   await pointer({ action: 'move', x: fromX, y: fromY, button: args.button });
   await pointer({ action: 'down', x: fromX, y: fromY, button: args.button });

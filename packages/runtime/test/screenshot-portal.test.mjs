@@ -29,36 +29,30 @@ function fakeDbus({ response = 0, uri, returnedHandle } = {}) {
   bus.call = async message => {
     if (message.member === 'AddMatch') addMatchSeen = true;
     if (message.member === 'RemoveMatch') addMatchSeen = false;
-    return null;
+    if (message.member !== 'Screenshot') return null;
+    assert.equal(message.destination, 'org.freedesktop.portal.Desktop');
+    assert.equal(message.path, '/org/freedesktop/portal/desktop');
+    assert.equal(message.interface, 'org.freedesktop.portal.Screenshot');
+    assert.equal(message.signature, 'sa{sv}');
+    const [parent, options] = message.body;
+    assert.equal(parent, '');
+    assert.equal(addMatchSeen, true, 'Response match must be installed before Screenshot()');
+    assert.equal(options.interactive.value, false);
+    assert.match(options.handle_token.value, /^remcp_/);
+    const predicted = `/org/freedesktop/portal/desktop/request/1_42/${options.handle_token.value}`;
+    const handle = returnedHandle?.(options.handle_token.value) || predicted;
+    // Emit synchronously, before the method reply. This is the race the implementation must
+    // handle: a listener installed after Screenshot() returns would miss this response.
+    bus.emit('message', {
+      type: signalType,
+      path: handle,
+      interface: 'org.freedesktop.portal.Request',
+      member: 'Response',
+      body: [response, uri ? { uri: new FakeVariant('s', uri) } : {}],
+    });
+    return { signature: 'o', body: [handle] };
   };
   bus.disconnect = () => { disconnected = true; };
-  bus.getProxyObject = async (_name, objectPath) => {
-    assert.equal(objectPath, '/org/freedesktop/portal/desktop');
-    return {
-      getInterface(name) {
-        assert.equal(name, 'org.freedesktop.portal.Screenshot');
-        return {
-          async Screenshot(_parent, options) {
-            assert.equal(addMatchSeen, true, 'Response match must be installed before Screenshot()');
-            assert.equal(options.interactive.value, false);
-            assert.match(options.handle_token.value, /^remcp_/);
-            const predicted = `/org/freedesktop/portal/desktop/request/1_42/${options.handle_token.value}`;
-            const handle = returnedHandle?.(options.handle_token.value) || predicted;
-            // Emit synchronously, before the method reply. This is the race the implementation must
-            // handle: a listener installed after Screenshot() returns would miss this response.
-            bus.emit('message', {
-              type: signalType,
-              path: handle,
-              interface: 'org.freedesktop.portal.Request',
-              member: 'Response',
-              body: [response, uri ? { uri: new FakeVariant('s', uri) } : {}],
-            });
-            return handle;
-          },
-        };
-      },
-    };
-  };
   return {
     module: {
       Variant: FakeVariant,
@@ -212,4 +206,21 @@ test('portal screenshot refuses symlink sources and symlink destinations', {skip
   );
   assert.equal(linkedDestination.disconnected(), true);
   assert.equal(readFileSync(victim, 'utf8'), 'victim-original');
+});
+
+test('unavailable Wayland portal fails through one awaited call and releases the match', async () => {
+  const fake = fakeDbus();
+  const bus = fake.module.sessionBus();
+  const calls = [];
+  bus.getProxyObject = () => assert.fail('avoid concurrent proxy discovery');
+  bus.call = async message => {
+    calls.push(message.member);
+    if (message.member === 'Screenshot') throw new Error('org.freedesktop.DBus.Error.ServiceUnknown');
+  };
+  await assert.rejects(capturePortalScreenshot('unused.png', {
+    loadDbus: async () => fake.module, timeoutMs: 1000,
+  }), /xdg-desktop-portal: org.freedesktop.DBus.Error.ServiceUnknown/);
+  assert.deepEqual(calls, ['AddMatch', 'Screenshot', 'RemoveMatch']);
+  assert.equal(bus.listenerCount('message'), 0);
+  assert.ok(fake.disconnected());
 });

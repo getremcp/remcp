@@ -129,7 +129,7 @@ export function energyDeltaWatts(before,after,seconds){
 }
 export function powerUnavailable(error,batteryStatus){
   const unavailableReason=['EACCES','EPERM'].includes(error?.code)?'permission-denied':
-    ['Charging','Full','Not charging','charging','connected','full'].includes(batteryStatus)?'battery-not-discharging':'sensor-unavailable';
+    ['Charging','Full','Not charging','charging','connected','full','idle'].includes(batteryStatus)?'battery-not-discharging':'sensor-unavailable';
   return {watts:null,source:null,unavailableReason};
 }
 async function packagePower() {

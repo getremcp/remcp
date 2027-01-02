@@ -1,10 +1,11 @@
 import process from 'node:process';
-import { assertAllowedCommand } from '../policy.mjs';
+import { assertAllowedCommand, powerActionPolicyCommand } from '../policy.mjs';
 import { text, throwIfCancelled, ToolError } from '../util.mjs';
 import { commandExists, requireEnum, runFile, runOsa, runPowerShell, spawnDetached, unavailable } from './common.mjs';
 import { serviceTool, eventLog, networkTool, installedApps } from './diagnostics-platform.mjs';
 import { environmentTool, audioTool } from './diagnostics-audio.mjs';
 import { recordScreen } from './diagnostics-recording.mjs';
+import { formatPowerActionRequest } from './diagnostics-power-outcome.mjs';
 
 export * from './diagnostics-platform.mjs';
 export * from './diagnostics-audio.mjs';
@@ -45,7 +46,7 @@ export async function waitForPowerActionDelay(delaySeconds, signal) {
 
 export async function powerAction(args, extra = {}) {
   const action = requireEnum(args.action, 'action', ['lock','sleep','restart','shutdown']);
-  const policy = assertAllowedCommand(action === 'restart' ? 'reboot' : action === 'shutdown' ? 'shutdown' : action);
+  const policy = assertAllowedCommand(powerActionPolicyCommand(action));
   const delay = normalizePowerActionDelay(args.delay_seconds);
   await waitForPowerActionDelay(delay, extra.signal);
   throwIfCancelled(extra.signal);
@@ -66,7 +67,7 @@ export async function powerAction(args, extra = {}) {
       await runFile('systemctl', [action === 'sleep' ? 'suspend' : action === 'restart' ? 'reboot' : 'poweroff'], { label:action });
     }
   }
-  return text(`${policy.note ? `${policy.note}\n` : ''}Power action ${action} requested.`);
+  return text(formatPowerActionRequest(action, policy));
 }
 
 export const diagnosticHandlers = {

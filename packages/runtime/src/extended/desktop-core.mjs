@@ -403,10 +403,12 @@ export async function uiAction(args = {}) {
   if (!hasTarget) throw new Error('ui_action requires id, label, name, role, or automation_id');
   const action = optionalString(resolved.action);
   if (['set_value','set_range_value'].includes(action) && resolved.value == null) throw new Error(`ui_action ${action} requires value`);
+  if (process.platform==='win32' && resolved.strict_target_id===true) await windows.checkWindowsTarget(resolved.pid);
   return withFreshUiAfterAction(() => adapter.uiAction(resolved));
 }
 export async function keyboard(args = {}) { return withFreshUiAfterAction(() => adapter.keyboard(args)); }
 export async function pointer(args = {}) {
+  if (args.windows_target !== undefined && process.platform !== 'win32') throw new Error('windows_target requires Windows');
   if (args.action === 'move' && ![args.x,args.y].every(value => Number.isFinite(Number(value)))) throw new Error('pointer move requires x and y');
   return withFreshUiAfterAction(() => adapter.pointer(args));
 }
@@ -482,6 +484,7 @@ export async function scroll(args = {}) {
     if (normalized === 'left') deltaX = -120 * times;
     if (normalized === 'right') deltaX = 120 * times;
   }
+  let nativePoint = {};
   const semanticTarget = args.label != null || args.id || args.name || args.role || args.automation_id || args.automationId;
   if (semanticTarget) {
     const nodes = await uiMatches({ ...args, limit:1, refresh:true });
@@ -489,9 +492,9 @@ export async function scroll(args = {}) {
     if (!node) throw new Error('Scroll target UI element was not found');
     const x = Number(node.center_x ?? (Number(node.x) + Number(node.width) / 2));
     const y = Number(node.center_y ?? (Number(node.y) + Number(node.height) / 2));
-    if (Number.isFinite(x) && Number.isFinite(y)) await pointer({ action:'move', x:Math.round(x), y:Math.round(y), backend:args.backend });
-  } else if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) {
-    await pointer({ action:'move', x:Number(args.x), y:Number(args.y), backend:args.backend });
-  }
-  return withFreshUiAfterAction(() => adapter.scroll({ ...args, delta_x:deltaX, delta_y:deltaY }));
+    if (Number.isFinite(x) && Number.isFinite(y)) nativePoint={x:Math.round(x),y:Math.round(y)};
+    else if(process.platform==='win32')throw new Error('Scroll target has no usable coordinates');
+  } else if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) nativePoint={x:Number(args.x),y:Number(args.y)};
+  if(process.platform!=='win32'&&nativePoint.x!=null)await pointer({action:'move', ...nativePoint, backend:args.backend});
+  return withFreshUiAfterAction(() => adapter.scroll({ ...args, ...(process.platform==='win32'?nativePoint:{}), delta_x:deltaX, delta_y:deltaY }));
 }

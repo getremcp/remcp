@@ -21,6 +21,7 @@ import { browserDevtools } from './browser-devtools.mjs';
 import {uniqueUploadNodeId} from './browser-upload-target.mjs';
 import {PAGE_TEXT_TARGET} from './browser-text-target.mjs';
 import {dispatchVerifiedClick} from './browser-pointer-guard.mjs';
+import {dispatchVerifiedType} from './browser-type-guard.mjs';
 
 export async function browserFind(args) {
   if (!(args.selector || args.text || args.role)) throw new Error('browser_find requires selector, text, or role; use browser_snapshot to enumerate page structure');
@@ -92,15 +93,16 @@ export const PAGE_ELEMENT_ACTION = `function(selector, needle, action, value, po
   }
   if (!el && needle) el = (${PAGE_TEXT_TARGET})(needle,action);
   if (!el) throw new Error('Element not found');
-  if (action === 'click' || action === 'type' || action === 'type_clear' || action === 'scroll_into_view') {
+  if (['type','type_clear','read_value'].includes(action)) throw new Error('Use the guarded browser text action');
+  if (action === 'click' || action === 'scroll_into_view') {
     el.scrollIntoView({block:'center', inline:'center'});
   }
-  if (action === 'focus' || action === 'type' || action === 'type_clear') el.focus();
+  if (action === 'focus') el.focus();
   if (action === 'select') {
     el.value = value;
     el.dispatchEvent(new Event('input', {bubbles:true}));
     el.dispatchEvent(new Event('change', {bubbles:true}));
-  } else if (action === 'set_value' || action === 'type_clear') {
+  } else if (action === 'set_value') {
     const proto = Object.getPrototypeOf(el);
     const own = Object.getOwnPropertyDescriptor(proto, 'value');
     const parent = Object.getPrototypeOf(proto);
@@ -130,11 +132,12 @@ export const PAGE_ELEMENT_ACTION = `function(selector, needle, action, value, po
     Object.defineProperty(document,'__remcp_pointer_'+pointerToken,
       {value:el,configurable:true,enumerable:false});
   }
+  const autocomplete=String(el.getAttribute?.('autocomplete')||'').trim().toLowerCase().split(/\\s+/);
+  const sensitive=el.matches('input[type="password"]')||autocomplete.some(token=>['current-password','new-password','one-time-code'].includes(token));
   return {
     tag: el.tagName.toLowerCase(),
     // Never expose password or credential field contents in tool responses.
-    value: 'value' in el && !el.matches('input[type="password"],input[autocomplete="current-password"],input[autocomplete="new-password"],input[autocomplete="one-time-code"]') ?
-      String(el.value) : '',
+    value: 'value' in el && !sensitive ? String(el.value) : '',
     x: b.x, y: b.y, width: b.width, height: b.height,
   };
 }`;
@@ -374,14 +377,12 @@ export async function browserAction(args) {
     }
 
     if (action === 'type') {
-      // Focus and clear must happen in that order, but they can share one
-      // guarded page evaluation. Keep native insertText and read-back CDP
-      // calls sequential so real keyboard input and verification are preserved.
-      const preparatoryAction = args.clear === true ? 'type_clear' : 'type';
-      const focused = await callPageFunction(session, PAGE_ELEMENT_ACTION, [selector, needle, preparatoryAction, '']);
-      await session.send('Input.insertText', { text:value });
-      const current = await callPageFunction(session, PAGE_ELEMENT_ACTION, [selector, needle, 'read_value', '']);
-      return jsonResult({ target_id:target.id, action, result:{ ...focused, value:current.value } });
+      const origin=new URL(target.url).origin;
+      if(args.expected_origin!=null&&args.expected_origin!==origin)
+        throw new Error('Browser safety guard failed: type target origin changed');
+      const result=await dispatchVerifiedType(session,{selector,needle,origin,text:value,clear:args.clear===true},
+        (fn,values)=>callPageFunction(session,fn,values));
+      return jsonResult({target_id:target.id,action,result});
     }
 
     const pageValue = action === 'select' ? option : value;

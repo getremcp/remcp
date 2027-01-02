@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.328 — 2026-12-31
+
+**Report Windows input outcomes and desktop access more accurately.**
+
+- Report interactive desktop availability and integrity. Refuse input when a target requires higher integrity. Windows accepting events does not confirm the intended application change.
+- Check pointer and keyboard delivery, including navigation keys. If an outcome is uncertain, inspect the target before taking another action.
+- Improve Windows hardware reporting and preserve missing sensor readings as unavailable.
+- Use a target-bound synthetic DOM edit for browser typing, verify the exact text result and never reinterpret an explicit browser target or uncertain browser outcome as native input. Unsupported fields and rich editors are refused; this is not trusted keyboard input or proof of application acceptance.
+- Reject ambiguous or non-canonical Windows WebRTC input acknowledgements rather than reporting them as successful.
+
 ## 0.2.327 — 2026-12-31
 
 - Align the runtime release version with the security-only client and hosted WebSocket dependency update. Native interop source and local runtime behavior are unchanged.

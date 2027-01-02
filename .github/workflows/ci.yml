@@ -154,11 +154,19 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - name: Verify immutable public release security regressions
-        run: >-
-          node --test
-          test/public-atomic-release-candidate.test.mjs
-          test/release-prepublish-preflight.test.mjs
-          test/public-release-asset-inventory.test.mjs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          required_tests=(
+            test/public-atomic-release-candidate.test.mjs
+            test/release-prepublish-preflight.test.mjs
+            test/public-release-asset-inventory-public.test.mjs
+          )
+          # Node's test runner may ignore a missing path when other tests exist.
+          for file in "${required_tests[@]}"; do
+            test -s "$file" || { echo "Missing public release security test: $file" >&2; exit 1; }
+          done
+          node --test "${required_tests[@]}"
       # Trusted publishing requires npm >=11.5.1. The fixed Node 24 LTS
       # toolchain already bundles npm 11.19.1, so there is no extra mutable
       # global npm installation or unverified CI setup script.

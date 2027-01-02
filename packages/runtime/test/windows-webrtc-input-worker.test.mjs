@@ -70,3 +70,11 @@ test('fast text and keyboard use native SendInput and preserve the clipboard',()
  assert.equal(worker.supports({kind:'text',text:'Привет'}),true);
  assert.equal(worker.supports({kind:'text',text:'a\nb'}),false,'multiline paste retains the existing paste path');
 });
+
+test('worker verifies the target and position and still permits drag release',()=>{
+ const script=windowsWebRtcInputScript();
+ assert.match(script,/CheckPoint[\s\S]*SetCursorPos[\s\S]*AssertPosition/);
+ assert.match(script,/function AssertPosition[\s\S]*CursorAt/);
+ assert.match(script,/CheckForeground[\s\S]*SendUnicodeText/);
+ assert.match(script,/finally\{MouseEvent \$f\[1\]\}/);
+});

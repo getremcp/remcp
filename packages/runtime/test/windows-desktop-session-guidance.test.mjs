@@ -47,7 +47,7 @@ for (const session of [
 test('verified interactive desktop continues to execute the guarded operation once', async () => {
   let calls=0;
   const guarded=guardWindowsDesktopTool(async value => { calls++; return value; }, {
-    platform:'win32', probe:async () => classifyWindowsDesktopSession({sessionId:1,userInteractive:true}),
+    platform:'win32', probe:async () => classifyWindowsDesktopSession({sessionId:1,userInteractive:true,inputDesktop:true}),
   });
   assert.equal(await guarded('ok'),'ok');
   assert.equal(calls,1);

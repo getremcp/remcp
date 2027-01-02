@@ -1,3 +1,4 @@
+import { windowsDesktopSessionStatus } from '../extended/desktop-windows-session.mjs';
 import {networkHardware} from './network-hardware.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import { windowsBoardInventory } from './hardware-passport.mjs';
 import { hardwareInventory } from './hardware-inventory.mjs';
 import { diskIoRates, hardwarePower } from './hardware-sensors.mjs';
 import { collectWindowsPdhSnapshot } from './windows-pdh-snapshot.mjs';
+import { measuredWindowsPhysicalCores } from './cpu-passport.mjs';
 import { readDarwinMemoryPressure } from './darwin-memory-pressure.mjs';
 
 const run = promisify(execFile);
@@ -82,6 +84,7 @@ async function collectSystemInfo() {
       const pdh=process.platform==='win32'?await collectWindowsPdhSnapshot():null;
       if(process.platform==='win32')await windowsBoardInventory();
       return {
+      desktopPromise:process.platform==='win32'?windowsDesktopSessionStatus():null,
       diskPromise: diskUsage(),
       volumesPromise: diskVolumes(),
       thermalPromise: thermalReadings(),
@@ -102,6 +105,7 @@ async function collectSystemInfo() {
   const advanced = await probes.advancedPromise;
   const frequencyMHz = inventory?.frequencyMHz ?? cpuFrequencyMHz(sampledCpus);
   const report={
+    ...(probes.desktopPromise?{windowsDesktop:await probes.desktopPromise}:{}),
     hostname: os.hostname(),
     platform: process.platform,
     release: os.release(),
@@ -136,7 +140,7 @@ async function collectSystemInfo() {
     power: selectReportedPower(await probes.powerPromise, advanced),
     advanced,
     inventory: inventory ? {manufacturer:inventory.manufacturer,model:inventory.model,motherboard:inventory.motherboard,
-      biosVersion:inventory.biosVersion,physicalCores:inventory.physicalCores,battery:inventory.battery,fans:inventory.fans,gpus:inventory.gpus} : null,
+      biosVersion:inventory.biosVersion,physicalCores:inventory.physicalCores??(process.platform==='win32'?measuredWindowsPhysicalCores(advanced?.cpuDetails,cpus.length):undefined),battery:inventory.battery,fans:inventory.fans,gpus:inventory.gpus} : null,
     home: os.homedir(),
     tempDir: os.tmpdir(),
     runtimeName: runtimeConfig.name,
@@ -157,7 +161,7 @@ export function systemObservationResult(report){
   // Retain legacy JSON text and the existing output budget. Structured data
   // is a projection of that same complete report, never a second observation.
   // Omit home/temp directory, shell and host identity from this projection.
-  const keys=['platform','release','arch','uptimeSeconds','cpu','memory','disk','volumes','temperatures','network','networkHardware','diskIo','power','advanced','inventory','observation'];
+  const keys=['windowsDesktop','platform','release','arch','uptimeSeconds','cpu','memory','disk','volumes','temperatures','network','networkHardware','diskIo','power','advanced','inventory','observation'];
   if(result.content[0].text===rendered){
     const serialized=JSON.parse(rendered);
     const data=Object.fromEntries(keys.filter(key=>Object.hasOwn(serialized,key)).map(key=>[key,serialized[key]]));

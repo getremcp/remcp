@@ -70,6 +70,53 @@ export function archiveTarExpandedSize(lines, label, expectedEntries) {
   return total;
 }
 
+// Native Windows bsdtar prints locale-specific month names, even with LC_ALL=C.
+// Parse numeric-owner metadata strictly, and bind every row to its plain name.
+// Reject ambiguous Win32 paths (including ADS, device names, and name aliases)
+// before the external extractor sees them. Lossy decoded names are not safe.
+export function windowsArchiveEntryKey(name) {
+  if (typeof name !== 'string' || !name || name.length>4096 || /[\\:\uFFFD<>"|?*\p{Cc}]/u.test(name) || name.startsWith('/')) return null;
+  if (name === '.' || name === './') return '';
+  let normalized = name.startsWith('./') ? name.slice(2) : name;
+  if (normalized.endsWith('/')) normalized = normalized.slice(0,-1);
+  const parts = normalized.split('/');
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || /[ .]$/.test(part) || /~[0-9]+(?:\.[^.]*)?$/i.test(part) || part.length > 255) return null;
+    const stem = part.split('.')[0].replace(/[ .]+$/,'');
+    if (/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/i.test(stem)) return null;
+  }
+  return parts.join('/').toUpperCase();
+}
+
+export function windowsArchiveExpandedSize(lines, names, label = 'archive') {
+  if (!Array.isArray(names) || names.length > 100_000) fail(`${label} contains too many entries`);
+  const rows = [...lines];
+  if (rows.at(-1) === '') rows.pop();
+  if (rows.length !== names.length) fail(`Could not determine ${label} size safely`);
+  const keys = new Map();
+  let total = 0;
+  for (let i = 0; i < names.length; i++) {
+    const name=names[i], key=windowsArchiveEntryKey(name), row=rows[i];
+    if (key === null || keys.has(key)) fail(`${label} contains an unsafe path or duplicate member`);
+    if (typeof row !== 'string' || !row.endsWith(name)) fail(`Could not determine ${label} size safely`);
+    const header=row.slice(0,row.length-name.length);
+    // Month is display-only, not a byte count. Accept bounded locale bytes only
+    // in this field, not in the file name; exact numeric fields have fixed positions.
+    const m=/^([-d])[rwxstST-]{9}[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+([0-9]+)[ \t]+[^\s\p{Cc}]{1,32}[ \t]+([0-9]{1,2})[ \t]+(?:[0-9]{2}:[0-9]{2}(?::[0-9]{2})?|[0-9]{4})[ \t]+$/u.exec(header);
+    if (!m || Number(m[3]) < 1 || Number(m[3]) > 31) fail(`Could not determine ${label} size safely`);
+    const size = Number(m[2]);
+    if (!Number.isSafeInteger(size) || size < 0 || (m[1]==='d' && size!==0) || ((name.endsWith('/') || key==='') && m[1]!=='d')) fail(`Could not determine ${label} size safely`);
+    keys.set(key,m[1]);
+    total += size;
+    assertArchiveExpandedSize(total,label);
+  }
+  for(const key of keys.keys()) {
+    const parts=key.split('/');
+    for(let i=1;i<parts.length;i++) if(keys.get(parts.slice(0,i).join('/'))==='-') fail(`${label} contains a regular-file ancestor`);
+  }
+  return total;
+}
+
 export function assertArchiveExpandedSize(bytes, label) {
   if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_ARCHIVE_EXPANDED_BYTES) {
     fail(`${label} exceeds the ${MAX_ARCHIVE_EXPANDED_BYTES}-byte extraction limit`);

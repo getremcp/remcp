@@ -22,13 +22,31 @@ function AssertInteractive {
   throw 'Windows input requires an interactive desktop'
  }
 }
-function MovePointer([double]$x,[double]$y) {
+function AssertTarget([string]$reason){
+ if($reason){
+  if($reason -eq 'higher_integrity' -and -not $script:dispatched){$script:higher=$true}
+  throw 'Windows input target refused'
+ }
+}
+function AssertPosition {
+ if(-not [RMMouse]::CursorAt($script:px,$script:py)){throw 'Windows pointer position unverified'}
+ AssertTarget ([RMMouse]::CheckCursor())
+}
+function MovePointer([double]$x,[double]$y,[switch]$CheckOnly) {
  if($x -lt 0 -or $x -gt 1 -or $y -lt 0 -or $y -gt 1){throw 'Invalid coordinates'}
  $r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
  if($r.Width -lt 1 -or $r.Height -lt 1 -or $r.Width -gt 16384 -or $r.Height -gt 16384){throw 'Invalid display'}
  $px=$r.X+[int][Math]::Round($x*($r.Width-1),[MidpointRounding]::AwayFromZero)
  $py=$r.Y+[int][Math]::Round($y*($r.Height-1),[MidpointRounding]::AwayFromZero)
+ AssertTarget ([RMMouse]::CheckPoint($px,$py))
+ $clip=[System.Windows.Forms.Cursor]::Clip
+ if(-not $clip.Contains($px,$py)){throw 'Windows cursor clipping excludes target'}
+ if($CheckOnly){return}
+ $script:px=$px
+ $script:py=$py
+ $script:dispatched=$true
  if(-not [RMMouse]::SetCursorPos($px,$py)){throw 'Windows refused pointer position'}
+ AssertPosition
 }
 function MouseFlags([string]$button) {
  switch -CaseSensitive ($button) {
@@ -39,6 +57,7 @@ function MouseFlags([string]$button) {
  }
 }
 function MouseEvent([uint32]$flag,[int]$delta=0){
+ if($flag -notin 4,16,64){AssertPosition}
  if(-not [RMMouse]::SendMouseFlag($flag,$delta)){throw "Windows refused mouse input"}
 }
 AssertInteractive
@@ -46,6 +65,8 @@ while($true){
  $line=[Console]::ReadLine()
  if($null -eq $line){break}
  $seq=0
+ $script:higher=$false
+ $script:dispatched=$false
  try{
   if($line.Length -gt 32768){throw 'Oversized input'}
   $q=ConvertFrom-Json -InputObject $line -ErrorAction Stop
@@ -62,12 +83,14 @@ while($true){
     if($q.op -ceq 'double_click'){$count=2}
     for($i=0;$i -lt $count;$i++){
      AssertInteractive
+     AssertPosition
      if(-not [RMMouse]::SendMouseClick($f[0],$f[1])){throw "Windows refused click"}
      if($i+1 -lt $count){Start-Sleep -Milliseconds 50}
     }
    }
    'drag' {
     $f=MouseFlags $q.button
+    MovePointer $q.to_x $q.to_y -CheckOnly
     MovePointer $q.from_x $q.from_y
     MouseEvent $f[0]
     try{
@@ -75,6 +98,7 @@ while($true){
      AssertInteractive
      MovePointer $q.to_x $q.to_y
      Start-Sleep -Milliseconds 160
+     AssertPosition
     }finally{MouseEvent $f[1]}
    }
    'scroll' {
@@ -102,18 +126,21 @@ while($true){
     elseif($key -ceq '_'){$vk=189;if(-not $keys.Contains(16)){$keys.Add(16)}}
     else{throw 'Unsupported key'}
     $keys.Add($vk)
+    AssertTarget ([RMMouse]::CheckForeground())
     if(-not [RMMouse]::SendKeyChord($keys.ToArray())){throw 'Windows refused keyboard input'}
    }
    'text' {
     $value=[string]$q.text
     if($value.Length -lt 1 -or $value.Length -gt 4096){throw 'Invalid text length'}
+    AssertTarget ([RMMouse]::CheckForeground())
     if(-not [RMMouse]::SendUnicodeText($value)){throw 'Windows refused text input'}
    }
    default {throw 'Unsupported input'}
   }
   [Console]::Out.WriteLine('{"seq":'+$seq+',"ok":true}')
  }catch{
-  [Console]::Out.WriteLine('{"seq":'+$seq+',"ok":false}')
+  if($script:higher){[Console]::Out.WriteLine('{"seq":'+$seq+',"ok":false,"reason":"higher_integrity"}')}
+  else{[Console]::Out.WriteLine('{"seq":'+$seq+',"ok":false}')}
  }
 }
 `;
@@ -152,13 +179,23 @@ function createWorker(spawnFn,env,deadlineMs,idleMs,onClose){
   if(buffer.length>MAX_REPLY){void terminate(new Error('Invalid Windows input acknowledgement'));return;}
   const index=buffer.indexOf('\n');
   if(index<0)return;
-  let reply;
-  try{reply=JSON.parse(buffer.slice(0,index));}catch{}
+  const wireLine=buffer.slice(0,index);
   buffer=buffer.slice(index+1);
-  if(buffer||!pending||reply?.seq!==pending.seq||typeof reply.ok!=='boolean'||Object.keys(reply).length!==2){
+  if(buffer||!pending){
    void terminate(new Error('Invalid Windows input acknowledgement'));return;
   }
-  if(reply.ok!==true){void terminate(new Error('Windows input was refused'));return;}
+  // The trusted PowerShell writer emits exactly one canonical line. Match
+  // its bytes (allowing the single Windows CR before LF) rather than parsing
+  // JSON, which silently collapses duplicate/escaped duplicate keys.
+  const line=wireLine.endsWith('\r')?wireLine.slice(0,-1):wireLine;
+  const prefix='{"seq":'+pending.seq+',"ok":';
+  if(line===prefix+'false,"reason":"higher_integrity"}'){
+   void terminate(new Error('Windows input was refused: higher_integrity (UIPI)'));return;
+  }
+  if(line===prefix+'false}'){void terminate(new Error('Windows input was refused'));return;}
+  if(line!==prefix+'true}'){
+   void terminate(new Error('Invalid Windows input acknowledgement'));return;
+  }
   finish(null);
   idle=setTimeout(()=>void terminate(),idleMs);
  });

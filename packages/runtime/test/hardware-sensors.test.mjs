@@ -67,4 +67,5 @@ test('power failure reason distinguishes permission from missing and battery sta
  assert.deepEqual(powerUnavailable({code:'EACCES'},'connected'),{watts:null,source:null,unavailableReason:'permission-denied'});
  assert.equal(powerUnavailable({code:'ENOENT'},'connected').unavailableReason,'battery-not-discharging');
  assert.equal(powerUnavailable(null,'discharging').unavailableReason,'sensor-unavailable');
+ assert.deepEqual(powerUnavailable(null,'idle'),{watts:null,source:null,unavailableReason:'battery-not-discharging'});
 });

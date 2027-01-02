@@ -304,7 +304,7 @@ test('power_action routes restart and shutdown through command policy before nat
   const source = await readFile(new URL('../src/extended/diagnostics.mjs', import.meta.url), 'utf8');
   assert.match(
     source,
-    /assertAllowedCommand\(action === 'restart' \? 'reboot' : action === 'shutdown' \? 'shutdown' : action\)/,
+    /assertAllowedCommand\(powerActionPolicyCommand\(action\)\)/,
     'restart/shutdown must reach the destructive-command guardrail before OS dispatch',
   );
   assert.match(

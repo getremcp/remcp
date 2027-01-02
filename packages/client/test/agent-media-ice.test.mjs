@@ -275,3 +275,18 @@ test('explicit encrypted direct video does not fetch TURN or forward caller meta
  await assert.rejects(attempt(offer,true,direct,'invalid'),/Invalid encrypted desktop peer/);
  assert.equal(calls,1);assert.equal(fetches,0);
 });
+
+test('bound Windows gestures require a live runtime capability before input',async()=>{
+ for(const name of ['pointer','drag_drop']){
+  const sent=[],params={name,arguments:{windows_target:'14:17'}};
+  const mcp={callTool:p=>sent.push(p)};
+  await assert.rejects(callAgentRuntimeTool({mcp,params}),/windows_target_unsupported/);
+  assert.equal(sent.length,0);
+  mcp.getServerCapabilities=()=>({experimental:{'remcp/windows-target':{version:1}}});
+  await callAgentRuntimeTool({mcp,params});
+  assert.deepEqual(sent,[params]);
+  delete mcp.getServerCapabilities;
+  await callAgentRuntimeTool({mcp,params:{name,arguments:{}}});
+  assert.equal(sent.length,2);
+ }
+});

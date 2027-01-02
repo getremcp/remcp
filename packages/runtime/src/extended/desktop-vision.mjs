@@ -1,3 +1,4 @@
+import {isTerminalPointerError, uncertainPointerError} from './windows-checked-pointer.mjs';
 import os from 'node:os';
 import process from 'node:process';
 import { fileToolHandlers } from '../tools/files.mjs';
@@ -145,8 +146,9 @@ export async function clickOcrText(args = {}) {
   let displays = null;
   try { displays = resultValue(await displayInventory()); } catch {}
   const point = mapOcrBoxToDesktop(match, imagePart, displays, captureBounds);
-  const pointerResult = await pointer({ ...args, action:'click', x:point.x, y:point.y });
-  return jsonResult({
+  try{
+    const pointerResult=await pointer({ ...args, action:'click', x:point.x, y:point.y });
+    return jsonResult({
     target:'ocr',
     action:'click',
     query:needle,
@@ -163,6 +165,7 @@ export async function clickOcrText(args = {}) {
     },
     pointer:resultValue(pointerResult) || pointerResult?.content?.[0]?.text || null,
   });
+  }catch(error){if(isTerminalPointerError(error))throw error;throw uncertainPointerError();}
 }
 
 export function browserTitleHint(activeWindow) {

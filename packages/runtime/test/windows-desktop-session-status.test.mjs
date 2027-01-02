@@ -38,8 +38,8 @@ test('noninteractive process in a numbered session is unavailable', () => {
 });
 
 test('interactive Windows user session is available', () => {
-  assert.deepEqual(classifyWindowsDesktopSession({ sessionId:2, userInteractive:true }), {
-    status:'available', available:true,
+  assert.deepEqual(classifyWindowsDesktopSession({ sessionId:2, userInteractive:true, inputDesktop:true }), {
+    status:'available', available:true, integrity:'unknown',
   });
 });
 
@@ -217,7 +217,7 @@ test('native input guard preserves successful interactive operations and argumen
   let seen;
   const guarded=guardWindowsDesktopTool(async (...args) => { seen=args; return {ok:true}; }, {
     platform:'win32',
-    probe:async () => classifyWindowsDesktopSession({sessionId:1,userInteractive:true}),
+    probe:async () => classifyWindowsDesktopSession({sessionId:1,userInteractive:true,inputDesktop:true}),
   });
   assert.deepEqual(await guarded({action:'move',x:9},'other'),{ok:true});
   assert.deepEqual(seen,[{action:'move',x:9},'other']);

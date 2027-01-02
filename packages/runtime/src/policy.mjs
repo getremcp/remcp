@@ -193,4 +193,26 @@ export function assertAllowedCommand(command, context) {
   return verdict;
 }
 
+// Shared by the read-only status and the native operation. This describes
+// command policy only; it grants no authority and cannot prove OS access.
+export function powerActionPolicyCommand(action) {
+  if (!['lock','sleep','restart','shutdown'].includes(action)) fail('Invalid power action');
+  return action === 'restart' ? 'reboot' : action === 'shutdown' ? 'shutdown' : action;
+}
+
+export function describePowerActionPolicy() {
+  const actions = Object.fromEntries(['lock','sleep','restart','shutdown'].map(action => {
+    const verdict = checkCommand(powerActionPolicyCommand(action));
+    return [action, {
+      status: verdict.blocked ? 'blocked' : verdict.warned ? 'warning' : 'not_blocked',
+      ruleIds: [...new Set((verdict.findings || []).map(finding => finding.id))],
+    }];
+  }));
+  return {
+    scope: 'device_command_policy_only',
+    actions,
+    note: 'Not blocked does not mean OS permission, user approval, or successful execution. A blocked action must not be retried through a different tool; only the device owner can review the local policy.',
+  };
+}
+
 export const dangerousPatternIds = DANGEROUS_RULES.map(entry => entry.id);

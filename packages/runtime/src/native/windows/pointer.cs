@@ -13,6 +13,95 @@ public static class RMMouse {
  [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
  private static extern bool GetUserObjectInformation(IntPtr handle,int index,System.Text.StringBuilder value,uint size,out uint needed);
+ [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+ [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+ [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+ [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(IntPtr token,int info,IntPtr data,uint size,out uint needed);
+ [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthority(IntPtr sid,uint index);
+ [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
+ [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window,uint flags);
+ [StructLayout(LayoutKind.Sequential)] private struct Point {public int x,y;}
+ [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+ [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+
+ // Query-only handles. TokenIntegrityLevel contains a mandatory label SID S-1-16-RID.
+ private static int Level(uint pid) {
+  IntPtr process=OpenProcess(0x1000,false,pid);
+  if(process==IntPtr.Zero)return -1;
+  try {
+   IntPtr token;
+   if(!OpenProcessToken(process,8,out token))return -1;
+   try {
+    uint size;
+    GetTokenInformation(token,25,IntPtr.Zero,0,out size);
+    if(size<16||size>4096)return -1;
+    IntPtr data=Marshal.AllocHGlobal((int)size);
+    try {
+     if(!GetTokenInformation(token,25,data,size,out size))return -1;
+     return Marshal.ReadInt32(GetSidSubAuthority(Marshal.ReadIntPtr(data),0));
+    } finally {Marshal.FreeHGlobal(data);}
+   } finally {CloseHandle(token);}
+  } finally {CloseHandle(process);}
+ }
+ public static string Integrity() {
+  switch(Level(GetCurrentProcessId())){
+   case 4096:return "low";case 8192:return "medium";case 8448:return "medium_plus";
+   case 12288:return "high";case 16384:return "system";default:return "unknown";
+  }
+ }
+ public static string CheckTarget(uint pid) {
+  if(!InteractiveDesktop())return "desktop_unavailable";
+  uint session;
+  if(pid==0||!ProcessIdToSessionId(pid,out session)||session!=WTSGetActiveConsoleSessionId())return "target_unverified";
+  int own=Level(GetCurrentProcessId()),other=Level(pid);
+  if(own<0||other<0)return "target_unverified";
+  return other>own?"higher_integrity":"";
+ }
+ private static string CheckWindow(IntPtr window) {
+  uint pid;
+  if(window==IntPtr.Zero||GetWindowThreadProcessId(window,out pid)==0)return "target_unverified";
+  return CheckTarget(pid);
+ }
+ public static string CheckForeground(){return CheckWindow(GetForegroundWindow());}
+ public static string CheckPoint(int x,int y){return CheckWindow(WindowFromPoint(new Point{x=x,y=y}));}
+ // Capture identity independently of access. Two windows can have identical integrity.
+ private static string WindowIdentity(IntPtr window){
+  uint pid;
+  if(window==IntPtr.Zero||GetWindowThreadProcessId(window,out pid)==0||pid==0)return "";
+  return pid.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
+ }
+ public static string PointIdentity(int x,int y){return WindowIdentity(WindowFromPoint(new Point{x=x,y=y}));}
+ // Bind the advertised top-level window to a single hit-tested child snapshot.
+ // Reject foreign-process embedded controls; preserve the exact leaf for rechecks.
+ // Win32 input-queue insertion is still not an atomic HWND delivery guarantee.
+ public static string[] BoundPointObservation(int x,int y,string expectedRoot){
+  Point point=new Point{x=x,y=y};
+  IntPtr leaf=WindowFromPoint(point);
+  if(leaf==IntPtr.Zero)return new string[]{"","target_unverified"};
+  IntPtr root=GetAncestor(leaf,2); // GA_ROOT, not independently owned popup windows.
+  uint leafPid,rootPid;
+  if(root==IntPtr.Zero||GetWindowThreadProcessId(leaf,out leafPid)==0||
+     GetWindowThreadProcessId(root,out rootPid)==0||leafPid==0||rootPid==0||leafPid!=rootPid)
+   return new string[]{"","target_unverified"};
+  string rootId=rootPid.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+root.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
+  if(rootId!=expectedRoot||GetForegroundWindow()!=root)return new string[]{"","target_changed"};
+  string access=CheckTarget(leafPid);
+  if(!String.IsNullOrEmpty(access))return new string[]{"",access};
+  uint leafAgain,rootAgain;
+  if(WindowFromPoint(point)!=leaf||GetAncestor(leaf,2)!=root||GetForegroundWindow()!=root||
+     GetWindowThreadProcessId(leaf,out leafAgain)==0||GetWindowThreadProcessId(root,out rootAgain)==0||
+     leafAgain!=leafPid||rootAgain!=rootPid)return new string[]{"","target_changed"};
+  return new string[]{leafPid.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+leaf.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),""};
+ }
+ public static bool CursorAt(int x,int y){
+  Point p;
+  return GetCursorPos(out p)&&p.x==x&&p.y==y;
+ }
+ public static string CheckCursor(){
+  Point p;
+  return GetCursorPos(out p)?CheckPoint(p.x,p.y):"target_unverified";
+ }
  public static bool InteractiveDesktop() {
   uint session,active=WTSGetActiveConsoleSessionId();
   if(active==0||active==0xffffffff||!ProcessIdToSessionId(GetCurrentProcessId(),out session)||session!=active)return false;
@@ -71,11 +160,19 @@ public static class RMMouse {
   if((flag==0x800||flag==0x1000)?(delta < -1200||delta > 1200):delta!=0)return false;
   return Deliver(new INPUT[]{Mouse(flag,delta)})==1;
  }
- public static bool SendMouseClick(uint down,uint up) {
-  if(!((down==2&&up==4)||(down==8&&up==16)||(down==32&&up==64)))return false;
+ // Desktop wheel tools historically accept the full signed wheel delta.
+ // Keep the separately bounded WebRTC SendMouseFlag path unchanged.
+ public static bool SendDesktopWheel(bool horizontal,int delta) {
+  return Deliver(new INPUT[]{Mouse(horizontal?0x1000u:0x800u,delta)})==1;
+ }
+ public static uint SendMouseClickCount(uint down,uint up) {
+  if(!((down==2&&up==4)||(down==8&&up==16)||(down==32&&up==64)))return 0;
   uint sent=Deliver(new INPUT[]{Mouse(down,0),Mouse(up,0)});
   if(sent==1)Deliver(new INPUT[]{Mouse(up,0)});
-  return sent==2;
+  return sent;
+ }
+ public static bool SendMouseClick(uint down,uint up) {
+  return SendMouseClickCount(down,up)==2;
  }
 
  // Send only Unicode keyboard events; no clipboard access or script evaluation.

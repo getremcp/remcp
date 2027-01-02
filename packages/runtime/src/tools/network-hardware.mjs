@@ -11,6 +11,7 @@ const read=p=>readFile(p,'utf8').then(s=>s.trim()).catch(()=>null);
 const list=p=>readdir(p).catch(()=>[]);
 const label=v=>typeof v==='string'&&/^[\p{L}\p{N} _.,+()[\]#&/-]{1,160}$/u.test(v.trim())?v.trim():null;
 const num=(v,min,max)=>typeof v==='string'&&/^-?\d{1,12}(?:\.\d{1,6})?$/.test(v)?num(Number(v),min,max):typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
+const windowsDriver=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.sys(?![\s\S])/i.test(v)?v:null;
 const id=v=>typeof v==='string'&&/^0x[0-9a-f]{4}$/i.test(v)?v.slice(2).toLowerCase():null;
 const name=v=>typeof v==='string'&&/^[\p{L}\p{N} _().:#-]{1,64}$/u.test(v)?v:null;
 const standard=v=>typeof v==='string'?v.match(/\b802\.11(?:be|ax|ac|n|g|b|a)\b/i)?.[0].toLowerCase()??null:null;
@@ -47,13 +48,19 @@ export function parseIwLink(raw){
  const standard=tx.includes('EHT-MCS')?'802.11be':tx.includes('HE-MCS')?'802.11ax':tx.includes('VHT-MCS')?'802.11ac':/\bMCS \d+/.test(tx)?'802.11n':null;
  return {frequencyMHz,signalDbm,txMbps:bitrate(tx),rxMbps:bitrate(rx),standard,widthMHz:num(tx.match(/\b(\d+)MHz\b/)?.[1],5,320),spatialStreams:num(tx.match(/\b(?:HE|EHT|VHT)-NSS (\d+)/)?.[1],1,16)};
 }
+// Windows PowerShell may encode redirected stdout using an OEM code page. Node
+// reads UTF-8. Keep non-ASCII interface aliases intact in both cooperating probes.
+export const windowsJsonArgs=script=>['-NoProfile','-NonInteractive','-Command',
+ "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); "+script];
 export function parseWindowsAdapters(raw){
  const rows=Array.isArray(raw)?raw:raw?[raw]:[];
  return rows.slice(0,24).flatMap(r=>{
   const iface=name(r?.Name);if(!iface)return [];
   const kind=r.NdisPhysicalMedium===9||r.NdisPhysicalMedium===1?'wifi':r.NdisPhysicalMedium===14?'ethernet':'other';
+  const op=num(r.InterfaceOperationalStatus,1,7);
+  const state=op===1?'up':op===2?'down':op===null?(r.Status==='Up'?'up':r.Status==='Disconnected'?'down':null):null;
   const mbps=v=>{const n=num(v,0,1e12);return n===null?null:n/1e6;};
-  return [{name:iface,source:'windows-netadapter',kind,model:label(r.InterfaceDescription),vendor:typeof r.InterfaceDescription==='string'?r.InterfaceDescription.match(/^(Intel|Realtek|Broadcom|MediaTek|Qualcomm|Marvell|NVIDIA|Mellanox)(?:\b|\()/i)?.[1]??null:null,driverVersion:label(r.DriverVersion),state:r.Status==='Up'?'up':r.Status==='Disconnected'?'down':null,rxMbps:mbps(r.ReceiveLinkSpeed),txMbps:mbps(r.TransmitLinkSpeed)}];
+  return [{name:iface,source:'windows-netadapter',kind,model:label(r.InterfaceDescription),vendor:typeof r.InterfaceDescription==='string'?r.InterfaceDescription.match(/^(Intel|Realtek|Broadcom|MediaTek|Qualcomm|Marvell|NVIDIA|Mellanox)(?:\b|\()/i)?.[1]??null:null,driver:windowsDriver(r.DriverFileName),driverVersion:label(r.DriverVersion),state,rxMbps:mbps(r.ReceiveLinkSpeed),txMbps:mbps(r.TransmitLinkSpeed)}];
  });
 }
 export function parseEthtoolModes(input){
@@ -161,12 +168,11 @@ export async function networkHardware(){
   }
   if(process.platform==='win32'){
    if(windowsCache&&Date.now()-windowsCache.at<30000)return windowsCache.rows;
-   const args=['-NoProfile','-NonInteractive','-Command'];
    // Keep the fallback within the existing bounded adapter subprocess.
    // Collect only allowlisted counters; no addresses or interface GUIDs.
-   const adapterScript="$ErrorActionPreference='Stop'; $a=@(Get-NetAdapter -Physical | Select-Object -First 24 Name,InterfaceDescription,NdisPhysicalMedium,Status,ReceiveLinkSpeed,TransmitLinkSpeed,DriverVersion); $f=@(); try {$f=@(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){if($a.Name -cnotcontains $n.Name){continue};try{$s=$n.GetIPStatistics(); [pscustomobject]@{Name=$n.Name;Description=$n.Description;Id=$n.Id;UnicastPacketsReceived=$s.UnicastPacketsReceived;NonUnicastPacketsReceived=$s.NonUnicastPacketsReceived;UnicastPacketsSent=$s.UnicastPacketsSent;NonUnicastPacketsSent=$s.NonUnicastPacketsSent;IncomingPacketsWithErrors=$s.IncomingPacketsWithErrors;OutgoingPacketsWithErrors=$s.OutgoingPacketsWithErrors;IncomingPacketsDiscarded=$s.IncomingPacketsDiscarded;OutgoingPacketsDiscarded=$s.OutgoingPacketsDiscarded}}catch{}})}catch{}; @{adapters=$a;ipStats=$f} | ConvertTo-Json -Compress -Depth 4";
+   const adapterScript="$ErrorActionPreference='Stop'; $a=@(Get-NetAdapter -Physical | Select-Object -First 24 Name,InterfaceDescription,NdisPhysicalMedium,Status,InterfaceOperationalStatus,ReceiveLinkSpeed,TransmitLinkSpeed,DriverFileName,DriverVersion); $f=@(); try {$f=@(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){if($a.Name -cnotcontains $n.Name){continue};try{$s=$n.GetIPStatistics(); [pscustomobject]@{Name=$n.Name;Description=$n.Description;Id=$n.Id;UnicastPacketsReceived=$s.UnicastPacketsReceived;NonUnicastPacketsReceived=$s.NonUnicastPacketsReceived;UnicastPacketsSent=$s.UnicastPacketsSent;NonUnicastPacketsSent=$s.NonUnicastPacketsSent;IncomingPacketsWithErrors=$s.IncomingPacketsWithErrors;OutgoingPacketsWithErrors=$s.OutgoingPacketsWithErrors;IncomingPacketsDiscarded=$s.IncomingPacketsDiscarded;OutgoingPacketsDiscarded=$s.OutgoingPacketsDiscarded}}catch{}})}catch{}; @{adapters=$a;ipStats=$f} | ConvertTo-Json -Compress -Depth 4";
    const statsScript='Get-NetAdapterStatistics -ErrorAction SilentlyContinue | Select-Object Name,ReceivedUnicastPackets,ReceivedMulticastPackets,ReceivedBroadcastPackets,SentUnicastPackets,SentMulticastPackets,SentBroadcastPackets,ReceivedPacketErrors,OutboundPacketErrors,ReceivedDiscardedPackets,OutboundDiscardedPackets | ConvertTo-Json -Compress';
-   const [raw,stats]=await Promise.all([command('powershell.exe',[...args,adapterScript],8500),command('powershell.exe',[...args,statsScript],8500)]);
+   const [raw,stats]=await Promise.all([command('powershell.exe',windowsJsonArgs(adapterScript),8500),command('powershell.exe',windowsJsonArgs(statsScript),8500)]);
    try{
     const snapshot=JSON.parse(raw);
     const rows=parseWindowsAdapters(snapshot?.adapters);let primary=[];

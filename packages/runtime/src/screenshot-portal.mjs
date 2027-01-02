@@ -275,8 +275,6 @@ export async function capturePortalScreenshot(destination, {
 
     bus = dbus.sessionBus();
     const uniqueBusName = await waitForBusName(bus, Math.min(CONNECT_TIMEOUT_MS, remaining()));
-    const desktop = await withTimeout(bus.getProxyObject(PORTAL_NAME, PORTAL_PATH), remaining(), 'desktop portal discovery');
-    const screenshot = desktop.getInterface(SCREENSHOT_INTERFACE);
     const token = `remcp_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
       .replace(/[^A-Za-z0-9_]/g, '_');
     const predictedHandle = expectedRequestPath(uniqueBusName, token);
@@ -288,10 +286,18 @@ export async function capturePortalScreenshot(destination, {
     await withTimeout(bus.call(dbusMatchMessage(dbus, 'AddMatch', rule)), remaining(), 'desktop portal signal subscription');
     matchInstalled = true;
 
-    const handle = await withTimeout(screenshot.Screenshot('', {
-      handle_token: new dbus.Variant('s', token),
-      interactive: new dbus.Variant('b', false),
-    }), remaining(), 'desktop portal screenshot request');
+    // The proxy starts introspection before its D-Bus match is ready. A missing
+    // service can reject that internal promise before the proxy awaits it.
+    // Use the stable Screenshot method directly and await the single reply.
+    const reply = await withTimeout(bus.call(new dbus.Message({
+      destination: PORTAL_NAME, path: PORTAL_PATH, interface: SCREENSHOT_INTERFACE,
+      member: 'Screenshot', signature: 'sa{sv}',
+      body: ['', {
+        handle_token: new dbus.Variant('s', token),
+        interactive: new dbus.Variant('b', false),
+      }],
+    })), remaining(), 'desktop portal screenshot request');
+    const handle = reply?.signature === 'o' ? reply.body?.[0] : null;
     if (typeof handle !== 'string' || !handle.startsWith('/')) {
       throw new Error('desktop portal returned an invalid request handle');
     }

@@ -1,12 +1,16 @@
 // Windows native UI runs in a user's interactive session, never in Session 0.
 // This only examines the current probe process; it does not enumerate users,
 // request a login, open the secure desktop or change Windows permissions.
+import { windowsInteropLoad } from './windows-interop.mjs';
 import { runPowerShell } from './common.mjs';
 
 export const WINDOWS_DESKTOP_PROBE = String.raw`
 $ErrorActionPreference='Stop'
+${windowsInteropLoad('pointer')}
 $p=[System.Diagnostics.Process]::GetCurrentProcess()
 [pscustomobject]@{
+  inputDesktop=[RMMouse]::InteractiveDesktop()
+  integrity=[RMMouse]::Integrity()
   sessionId=$p.SessionId
   userInteractive=[Environment]::UserInteractive
 } | ConvertTo-Json -Compress
@@ -26,7 +30,10 @@ export function classifyWindowsDesktopSession(value) {
       next_step:'sign_in_to_interactive_desktop',
     };
   }
-  return { status:'available', available:true };
+  const integrity=['low','medium','medium_plus','high','system'].includes(value.integrity)?value.integrity:'unknown';
+  if(typeof value.inputDesktop!=='boolean')return {status:'unknown',available:null,reason:'invalid_session_probe'};
+  if(!value.inputDesktop)return {status:'unavailable',available:false,reason:'desktop_unavailable',integrity};
+  return { status:'available', available:true, integrity };
 }
 
 export async function windowsDesktopSessionStatus({ runPowerShellFn = runPowerShell } = {}) {

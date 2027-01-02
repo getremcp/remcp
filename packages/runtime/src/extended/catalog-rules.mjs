@@ -7,7 +7,10 @@ export function applySchemaRules(name, schema) {
     const browserElementTarget = requiredAny(['selector'], ['browser_text'], ['name']);
     const windowTarget = requiredAny(['window_id'], ['pid'], ['app'], ['window_title'], ['title']);
     const semanticTarget = [...nativeTarget, ...browserElementTarget];
+    const browserTypePin=requiredAny(['selector'],['browser_text'],['endpoint'],['target_id'],['url_contains'],['expected_origin']);
+    const nativeTypeScope=requiredAny(['id'],['automation_id'],['label'],['role'],['pid'],['app'],['window_title'],['window_id'],['ocr_text'],['x'],['y']);
     next.allOf = [
+      { if:{required:['expected_origin']}, then:{properties:{action:{const:'type'}}} },
       {
         if:{ properties:{ target:{ const:'window' } }, required:['target'] },
         then:{
@@ -39,8 +42,12 @@ export function applySchemaRules(name, schema) {
               then:{ anyOf:nativeTarget },
             },
             {
-              if:{ properties:{ target:{ const:'browser' } }, required:['target'] },
-              then:{ anyOf:browserElementTarget },
+              if:{ anyOf:[{properties:{target:{const:'browser'}},required:['target']},...browserTypePin] },
+              then:{
+                properties:{target:{enum:['auto','browser']},backend:{const:'auto'}},
+                anyOf:browserElementTarget,
+                not:{anyOf:nativeTypeScope},
+              },
             },
           ],
         },

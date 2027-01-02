@@ -1,8 +1,16 @@
 {
-  "version": "0.2.327",
-  "title": "Update the WebSocket dependency for reviewed security advisories.",
+  "version": "0.2.328",
+  "title": "Report Windows input outcomes and desktop access more accurately.",
   "changes": [
-    "Require ws 8.23.4 or newer compatible 8.x for the client and resolve 8.23.4 in the private and public release lockfiles, addressing four reviewed denial-of-service advisories.",
-    "This security-only maintenance release does not change Windows input permissions, hardware telemetry, or native helper source."
+    "Report interactive desktop availability and integrity. Refuse input when a target requires higher integrity. Windows accepting events does not confirm the intended application change.",
+    "Check pointer and keyboard delivery, including navigation keys. If an outcome is uncertain, inspect the target before taking another action.",
+    "Improve Windows hardware reporting and preserve missing sensor readings as unavailable.",
+    "Renew relay presence before short ownership leases expire. Restrict retries after ownership changes to explicitly permitted reads.",
+    "Update the Windows runtime together with the workspace. Older runtimes can return an unknown input outcome even when input took effect.",
+    "Use a target-bound synthetic DOM edit for browser typing, verify the exact text result and never reinterpret an explicit browser target or uncertain browser outcome as native input. Unsupported fields and rich editors are refused; this is not trusted keyboard input or proof of application acceptance.",
+    "Reject ambiguous or non-canonical Windows WebRTC input acknowledgements rather than reporting them as successful.",
+    "Keep AI Workspace computer selection explicit. Missing or unavailable selections and mismatched approvals cannot silently widen to another computer.",
+    "Bind hosted terminal receipts and preview refreshes to verified process-session identifiers; reject invalid or contradictory handles.",
+    "Correct the shared illustrated public-page masthead layout on wide screens without narrowing the heading or wrapping the primary action unnecessarily."
   ]
 }

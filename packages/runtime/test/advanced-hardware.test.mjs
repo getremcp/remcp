@@ -27,15 +27,24 @@ test('macOS profiler uses native memory type and disk SMART only, not serial',as
 });
 test('Windows storage reliability remains distinct from SMART',async()=>{
  const {parseWindowsStorage}=await import('../src/tools/advanced-hardware.mjs');
- const out=parseWindowsStorage('[{"DeviceId":"0","Temperature":35,"Wear":12,"PowerOnHours":200}]');
+ const out=parseWindowsStorage('[{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"0","Temperature":35,"Wear":12,"PowerOnHours":200}]');
  assert.equal(out[0].wearPercent,12);
  assert.equal(out[0].health,null);
  assert.equal(out[0].source,'windows-reliability');
+ assert.equal(out[0].association,'msft-disk-number');
+ assert.equal(out[0].id,'disk0');
+ assert.equal('DeviceId' in out[0],false);
+ assert.deepEqual(parseWindowsStorage('[{"DeviceId":"0","Temperature":35,"Wear":12,"PowerOnHours":200}]'),[]);
+ assert.deepEqual(parseWindowsStorage('[{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"1","Wear":12}]'),[]);
+ assert.deepEqual(parseWindowsStorage('[{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"0","Wear":12},{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"0","Wear":15}]'),[]);
+ assert.deepEqual(parseWindowsStorage('[{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"0","Temperature":0,"Wear":null,"PowerOnHours":65536}]'),[]);
+ const validZero=parseWindowsStorage('[{"Association":"msft-disk-number","DiskNumber":2,"DeviceId":"2","Wear":0,"PowerOnHours":65535}]')[0];
+ assert.equal(validZero.wearPercent,0);assert.equal(validZero.powerOnHours,65535);
 });
 test('Windows static inventory preserves completed memory records when storage is slow or missing',async()=>{
  const {parseWindowsStatic}=await import('../src/tools/advanced-hardware.mjs');
  const memory='{"kind":"memory","rows":[{"Capacity":6442450944,"SMBIOSMemoryType":7,"ConfiguredClockSpeed":0}]}';
- const storage='{"kind":"storage","rows":[{"DeviceId":"0","Temperature":35,"Wear":12,"PowerOnHours":200}]}';
+ const storage='{"kind":"storage","rows":[{"Association":"msft-disk-number","DiskNumber":0,"DeviceId":"0","Temperature":35,"Wear":12,"PowerOnHours":200}]}';
  const partial=parseWindowsStatic(memory+'\n{"kind":"storage"');
  assert.deepEqual(partial.memoryModules,[{sizeBytes:6442450944,type:null,configuredMTs:null,reportedClockMHz:null}]);
  assert.deepEqual(partial.storage,[]);

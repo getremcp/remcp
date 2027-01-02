@@ -1,9 +1,10 @@
-import { normalizePointerButton, windowsKeyboardSequence, keyboardShortcutFromArgs } from '../desktop-input-transaction.mjs';
+import { normalizePointerButton } from '../desktop-input-transaction.mjs';
 import { msaaBrowserSnapshot, windowsUiRootScript } from './desktop-windows-msaa.mjs';
 import { strictWindowsActionGate } from './desktop-windows-action-guard.mjs';
 import { windowsWindowSelector } from './desktop-windows-window-selector.mjs';
 import { winFormsEditLoader } from './desktop-windows-winforms-edit.mjs';
 import { windowsInteropLoad } from './windows-interop.mjs';
+import { windowsPointerPrelude, pointerBody, dragBody, submitPointer, uncertainPointerError, blockedPointerError, isPointerBlockReason, parseUniquePointerReceipt, noInputTargetError, coordinate } from './windows-checked-pointer.mjs';
 import { quoteWindowsArgument } from './windows-argv.mjs';
 import path from 'node:path';
 import process from 'node:process';
@@ -179,8 +180,8 @@ Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTyp
 ${action==='set_value'&&args.strict_target_id===true?winFormsEditLoader:''}
 ${windowsUiRootScript(args)}
 ${strictWindowsActionGate(args)}
-${action==='click'&&args.strict_target_id!==true?windowsInteropLoad('ui-mouse'):''}
-$q=New-Object System.Collections.Queue;$q.Enqueue($root);$found=$null;$visited=0
+${args.strict_target_id!==true?(action==='click'?windowsPointerPrelude():windowsInteropLoad('pointer')):''}
+$q=New-Object System.Collections.Queue;$q.Enqueue($root);$found=$null;$visited=0;$remcpSearchIncomplete=$false
 while($q.Count -gt 0 -and -not $found -and $visited -lt 10000){
  $e=$q.Dequeue();$visited++
  try{
@@ -193,9 +194,15 @@ while($q.Count -gt 0 -and -not $found -and $visited -lt 10000){
   if(('${id}' -eq '' -or $rid -eq '${id}') -and ('${name}' -eq '' -or $e.Current.Name -like '*${name}*') -and ('${role}' -eq '' -or $r -like '*${role}*') -and ('${automationId}' -eq '' -or $e.Current.AutomationId -eq '${automationId}')){$found=$e;break}
   $children=$e.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
   for($i=0;$i -lt $children.Count;$i++){$q.Enqueue($children.Item($i))}
- }catch{${action==='set_value'&&args.strict_target_id===true?'if($script:remcpWinFormsEditBlocked){throw}':''}}
+ }catch{$remcpSearchIncomplete=$true;${action==='set_value'&&args.strict_target_id===true?'if($script:remcpWinFormsEditBlocked){throw}':''}}
 }
-if(-not $found){throw 'UI element not found'}
+if(-not $found){
+ if(${action==='click'&&args.strict_target_id!==true?'$true':'$false'} -and -not $remcpSearchIncomplete -and $q.Count -eq 0){
+  [pscustomobject]@{action='click';input_status='target_not_found'}|ConvertTo-Json -Compress
+  return
+ }
+ throw 'UI element not found'
+}
 $nativePlainEdit=$false
 if(${action==='set_value'&&args.strict_target_id===true?'$true':'$false'} -and $found.Current.ClassName -match '^WindowsForms10\.EDIT'){
  Initialize-RemcpWinFormsEdit
@@ -211,6 +218,10 @@ if(${args.strict_target_id === true ? '$true' : '$false'}){
  }
 }
 $used=$null
+try {
+${args.strict_target_id===true?'':action==='click'?
+ " Assert-RemcpAccess ([RMMouse]::CheckTarget([uint32]$found.Current.ProcessId))":
+ " $reason=[RMMouse]::CheckTarget([uint32]$found.Current.ProcessId);if($reason){throw ('REMCP_INPUT_BLOCKED: '+$reason)}"}
 switch('${action}'){
  'focus'{[void]$found.SetFocus();$used='SetFocus'}
  'invoke'{
@@ -226,8 +237,15 @@ switch('${action}'){
    $hasPoint=$false
    try{$hasPoint=$found.TryGetClickablePoint([ref]$pt)}catch{}
    if(-not $hasPoint){$b=$found.Current.BoundingRectangle;$pt=New-Object System.Windows.Point(($b.X+$b.Width/2),($b.Y+$b.Height/2))}
-   [void][RMMouse]::SetCursorPos([int]$pt.X,[int]$pt.Y)
-   [RMMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[RMMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero);$used='pointer'`}
+   if($h -ne [RMFG]::GetForegroundWindow()){Stop-RemcpPointer 'Target window is no longer in the foreground' 'target_changed'}
+   $before=New-Object RMCursor+POINT
+   if(-not [RMCursor]::GetCursorPos([ref]$before)){Stop-RemcpPointer 'Cursor unavailable' 'cursor_position_unverified'}
+   Move-RemcpPointer ([int]$pt.X) ([int]$pt.Y)
+   try {
+   if($h -ne [RMFG]::GetForegroundWindow()){Stop-RemcpPointer 'Target window changed before click' 'target_changed'}
+   Send-RemcpClick 2 4
+   } finally {$restored=Restore-RemcpCursor $before ([int]$pt.X) ([int]$pt.Y)}
+   $used='pointer'`}
   }
  }
  'set_value'{$p=$null
@@ -294,91 +312,74 @@ if(${args.strict_target_id===true?'$true':'$false'}){
  $out.focused_after=$focusedAfter
  $out.value_matches_after=$valueMatchesAfter
 }
-[pscustomobject]$out|ConvertTo-Json -Compress`;
-  const raw = (await runPowerShellFn(script, { label:'UI action', timeout:30_000 })).stdout.trim();
+if($used -eq 'pointer'){$out.cursor_restored=$restored}
+[pscustomobject]$out|ConvertTo-Json -Compress
+} catch {
+ if(${action==='click'&&args.strict_target_id!==true?'$true':'$false'} -and $script:remcpPointerFailureStatus -eq 'REMCP_POINTER_BLOCKED'){
+  [pscustomobject]@{action='click';input_status='blocked';input_reason=$script:remcpPointerFailureReason}|ConvertTo-Json -Compress
+  return
+ }
+ throw
+}`;
+  let raw;
+  try { raw = (await runPowerShellFn(script, { label:'UI action', timeout:30_000 })).stdout.trim(); }
+  catch (error) {
+    if(action==='click')throw uncertainPointerError();
+    throw error;
+  }
+  if(action==='click'){
+    let receipt;
+    try{receipt=parseUniquePointerReceipt(raw);}catch{throw uncertainPointerError();}
+    if(Object.hasOwn(receipt,'action')&&receipt.action==='click'&&args.strict_target_id!==true&&Object.keys(receipt).length===2&&Object.hasOwn(receipt,'input_status')){
+      if(receipt.input_status==='target_not_found')throw noInputTargetError();
+      if(receipt.input_status==='blocked')throw blockedPointerError();
+    }
+    if(Object.hasOwn(receipt,'action')&&receipt.action==='click'&&args.strict_target_id!==true&&Object.keys(receipt).length===3&&
+       Object.hasOwn(receipt,'input_status')&&receipt.input_status==='blocked'&&Object.hasOwn(receipt,'input_reason')&&isPointerBlockReason(receipt.input_reason))throw blockedPointerError(receipt.input_reason);
+    if(!Object.hasOwn(receipt,'action')||receipt.action!=='click'||!Object.hasOwn(receipt,'backend')||Object.hasOwn(receipt,'input_status')||Object.hasOwn(receipt,'input_reason')||
+       !['pointer','InvokePattern'].includes(receipt.backend)||(args.strict_target_id===true&&receipt.backend!=='InvokePattern'))throw uncertainPointerError();
+    return jsonResult(receipt);
+  }
   return jsonResult(raw ? JSON.parse(raw) : { action });
 }
-export function buildWindowsClipboardPowerShell(action, value = '') {
-  // Set-Clipboard rejects an empty value in Windows PowerShell 5.1.
-  // Clear the clipboard using the OS clipboard API instead of treating it as a write.
-  if (action === 'clear' || value.length === 0) {
-    return 'Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Clipboard]::Clear()';
-  }
-  const encoded = Buffer.from(value, 'utf16le').toString('base64');
-  return `$b=[Convert]::FromBase64String('${encoded}');Set-Clipboard -Value ([Text.Encoding]::Unicode.GetString($b))`;
-}
+export { clipboard, buildWindowsClipboardPowerShell, buildWindowsClipboardReadPowerShell, decodeWindowsClipboardRead } from './windows-clipboard.mjs';
 
-export function buildWindowsClipboardReadPowerShell() {
-  // Windows PowerShell writes redirected stdout in the OEM code page, which
-  // corrupts non-ASCII clipboard text. Return UTF-8 bytes as base64 instead.
-  return "$v=Get-Clipboard -Raw;if($null -eq $v){$v=''};[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v))";
-}
-
-export function decodeWindowsClipboardRead(stdout = '') {
-  const encoded = String(stdout).trim();
-  if (!encoded) return '';
-  return Buffer.from(encoded, 'base64').toString('utf8');
-}
-
-export async function clipboard(args = {}) {
-  const action=requireEnum(args.action,'action',['read','write','clear']);
-  if(action==='read'){
-    const {stdout}=await runPowerShell(buildWindowsClipboardReadPowerShell(),{label:'clipboard read'});
-    return text(decodeWindowsClipboardRead(stdout));
-  }
-  const value=action==='clear'?'':String(args.text??args.value??'');
-  await runPowerShell(buildWindowsClipboardPowerShell(action, value),{label: action === 'clear' ? 'clipboard clear' : 'clipboard write'});
-  return jsonResult({action,length:value.length});
-}
-
-export async function keyboard(args = {}) {
-  const shortcut=keyboardShortcutFromArgs(args);
-  const send=windowsKeyboardSequence(shortcut);
-  await runPowerShell(`$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapePowerShellSingle(send)}')`,{label:'keyboard'});
-  return text(`Sent ${shortcut}.`);
-}
-
-export async function typeTextKeys(value) {
-  const escaped=escapePowerShellSingle(String(value).replace(/[+^%~(){}\[\]]/g,'{$&}'));
-  await runPowerShell(`$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escaped}')`,{label:'type text'});
-}
-
-function mousePrelude() {
-  return String.raw`${windowsInteropLoad('pointer')}`;
-}
+export { keyboard, typeTextKeys, checkWindowsTarget } from './windows-keyboard.mjs';
 
 function flags(button='left') {
   const b=normalizePointerButton(button);
   return b==='right'?{down:'0x0008',up:'0x0010'}:b==='middle'?{down:'0x0020',up:'0x0040'}:{down:'0x0002',up:'0x0004'};
 }
 
-export async function pointer(args = {}) {
+export async function pointer(args = {}, {runPowerShellFn=runPowerShell}={}) {
   const action=requireEnum(args.action,'action',['move','click','double_click','right_click','down','up']);
-  const x=Number(args.x),y=Number(args.y),f=flags(action==='right_click'?'right':args.button);
-  const clicks=action==='double_click'?2:1;
-  const op=action==='move'?'':action==='down'?`[RMMouse]::mouse_event(${f.down},0,0,0,[UIntPtr]::Zero)`:action==='up'?`[RMMouse]::mouse_event(${f.up},0,0,0,[UIntPtr]::Zero)`:`for($i=0;$i -lt ${clicks};$i++){[RMMouse]::mouse_event(${f.down},0,0,0,[UIntPtr]::Zero);[RMMouse]::mouse_event(${f.up},0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 70}`;
-  const move=Number.isFinite(x)&&Number.isFinite(y)?`[void][RMMouse]::SetCursorPos(${Math.trunc(x)},${Math.trunc(y)})`:'';
-  await runPowerShell(`${mousePrelude()}\n${move}\n${op}`,{label:'pointer'});
-  return text(`Pointer ${action} completed.`);
+  const f=flags(action==='right_click'?'right':args.button);
+  const body=pointerBody(action,f,args.x,args.y,args.windows_target);
+  await submitPointer(windowsPointerPrelude()+'\n'+body,runPowerShellFn,'pointer');
+  const result=text(action==='move'?'Requested cursor position verified.':`Windows accepted the ${action} input; application effect not verified.`);
+  Object.assign(result.structuredContent,{action,input_accepted:true,application_effect_verified:false});
+  return result;
 }
 
-export async function dragDrop(args = {}) {
-  const f=flags(args.button);
-  const script=`${mousePrelude()}\n[void][RMMouse]::SetCursorPos(${Math.trunc(args.from_x)},${Math.trunc(args.from_y)});[RMMouse]::mouse_event(${f.down},0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds ${clamp(args.hold_ms,120,0,5000)};[void][RMMouse]::SetCursorPos(${Math.trunc(args.to_x)},${Math.trunc(args.to_y)});Start-Sleep -Milliseconds ${clamp(args.duration_ms,120,0,5000)};[RMMouse]::mouse_event(${f.up},0,0,0,[UIntPtr]::Zero)`;
-  await runPowerShell(script,{label:'drag and drop'});
-  return jsonResult({from:[args.from_x,args.from_y],to:[args.to_x,args.to_y]});
+export async function dragDrop(args = {}, {runPowerShellFn=runPowerShell}={}) {
+  const body=dragBody(flags(args.button),args,clamp(args.hold_ms,120,0,5000),clamp(args.duration_ms,120,0,5000));
+  await submitPointer(windowsPointerPrelude()+'\n'+body,runPowerShellFn,'drag and drop');
+  return jsonResult({from:[args.from_x,args.from_y],to:[args.to_x,args.to_y],input_accepted:true,application_effect_verified:false});
 }
 
-export function buildWindowsScrollPowerShell(dx, dy) {
-  const wheel = Math.trunc(Number(dy) || 0);
-  const horizontal = Math.trunc(Number(dx) || 0);
-  return `${mousePrelude()}\n[RMMouse]::mouse_event(0x0800,0,0,${-wheel},[UIntPtr]::Zero);[RMMouse]::mouse_event(0x01000,0,0,${horizontal},[UIntPtr]::Zero)`;
+export function buildWindowsScrollPowerShell(dx, dy, x, y) {
+  const v=-Math.trunc(Number(dy)),h=Math.trunc(Number(dx));
+  if(![v,h].every(n=>Number.isSafeInteger(n)&&n>=-2147483648&&n<=2147483647))throw new Error('Invalid Windows wheel delta');
+  const move=x!=null||y!=null?`Move-RemcpPointer ${coordinate(x,'x')} ${coordinate(y,'y')}`:'';
+  return [windowsPointerPrelude(),move,v?`Send-RemcpWheel $false ${v}`:'',v&&h&&move?move.replace('Move-RemcpPointer','Assert-RemcpPosition'):'',h?`Send-RemcpWheel $true ${h}`:''].join('\n');
 }
 
-export async function scroll(args = {}) {
+export async function scroll(args = {}, {runPowerShellFn=runPowerShell}={}) {
   const dx=Number(args.delta_x||0),dy=Number(args.delta_y??args.delta??0);
-  await runPowerShell(buildWindowsScrollPowerShell(dx,dy),{label:'scroll'});
-  return jsonResult({delta_x:dx,delta_y:dy});
+  const script=buildWindowsScrollPowerShell(dx,dy,args.x,args.y);
+  if(!Math.trunc(dx)&&!Math.trunc(dy))return jsonResult({delta_x:dx,delta_y:dy,input_accepted:false,no_op:true});
+  await submitPointer(script,runPowerShellFn,'scroll');
+  return jsonResult({delta_x:dx,delta_y:dy,input_accepted:true,application_effect_verified:false});
 }
 
 export async function cursorPosition() {

@@ -390,6 +390,7 @@ export async function runAgent(options,{prepareE2eeProfile=prepareAgentE2eeProfi
       setReconnects: count => { reconnects = count; },
       setSocket: socket => { activeSocket = socket; },
       getHelloState: () => ({
+        windowsTargetBinding: 1,
         runtimeVersion,
         runtimeState: runtimeDown ? 'down' : 'ready',
         runtimeError,

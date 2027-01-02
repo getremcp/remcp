@@ -3,11 +3,12 @@ import {createHash} from 'node:crypto';
 import {lstat,realpath} from 'node:fs/promises';
 import {secureAllowedRoot} from './files-secure-paths.mjs';
 import { describeConfig, liveConfig, runtimeConfig } from '../config.mjs';
-import { dangerousPatternIds } from '../policy.mjs';
+import { dangerousPatternIds, describePowerActionPolicy } from '../policy.mjs';
 import { listProcessSessions, listSearchSessions } from '../sessions.mjs';
 import { telemetryStatus } from '../telemetry.mjs';
 import { VERSION } from '../version.mjs';
 import { privilegeBoundary } from '../privilege-boundary.mjs';
+import { windowsDesktopSessionStatus } from '../extended/desktop-windows-session.mjs';
 import { text } from '../util.mjs';
 
 // Read-only introspection. Mutating configuration is a separate, deliberately narrow tool:
@@ -39,6 +40,7 @@ export async function getRuntimeInfoTool() {
   return text(JSON.stringify({
     version: VERSION,
     runtime: describeConfig(),
+    ...(process.platform==='win32'?{windowsDesktop:await windowsDesktopSessionStatus()}:{}),
     osPrivilegeBoundary: privilegeBoundary(),
     policy: {
       // Reported first because it changes how everything below should be read.
@@ -51,6 +53,7 @@ export async function getRuntimeInfoTool() {
       blockedCommands: [...runtimeConfig.blockedCommands],
       dangerousCommands: runtimeConfig.dangerousCommands,
       builtinGuardrailIds: dangerousPatternIds,
+      powerActions: describePowerActionPolicy(),
       note: 'Guardrails reduce accidents and prompt-injected one-liners; they are not an operating-system sandbox.',
     },
     telemetry: {

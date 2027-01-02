@@ -27,17 +27,26 @@ export function parseDarwinGpu(input,appleSilicon=false){
   return [{...base('apple0',appleSilicon?'Apple GPU':'macOS graphics','darwin-ioreg'),loadPercent,
     sharedAllocatedBytes:appleSilicon?metric('Alloc system memory',1e15):null}];
 }
-export function parseWindowsGpu(input){
+export function parseWindowsGpu(input,{pdhIndexedInstances=false}={}){
   let raw;try{raw=JSON.parse(input);}catch{return [];}
   const rows=Array.isArray(raw)?raw:raw?[raw]:[];
   if(!rows.length||rows.length>1024)return [];
   const engines=new Map(),instances=new Set();
   for(const row of rows){
     if(row?.Name==='_Total')continue;
-    const match=typeof row?.Name==='string'&&row.Name.match(/^pid_\d+_(luid_0x[0-9a-f]{1,16}_0x[0-9a-f]{1,16}_phys_\d+_eng_\d+)_engtype_[\w-]+$/i);
+    // Real WDDM driver engine labels include bounded spaces, e.g.
+    // "High Priority 3D" and "Video Codec 0". Match the physical engine
+    // identity only; labels, PID and LUID stay internal to this parser.
+    // PDH qualifies duplicate instance names as #1, #2, ...; the first has
+    // no #0 suffix (Microsoft "Specifying a Counter Path"). These denote
+    // distinct measured instances, not separate physical engines.
+    const match=typeof row?.Name==='string'&&row.Name.match(/^pid_\d+_(luid_0x[0-9a-f]{1,16}_0x[0-9a-f]{1,16}_phys_\d+_eng_\d+)_engtype_([\w-]+(?: [\w-]+)*)(?:#([1-9]\d{0,3}))?$/i);
     const value=bounded(row?.UtilizationPercentage,100);
-    if(!match||value===null||instances.has(row.Name))return [];
-    instances.add(row.Name);
+    if(!match||match[0]!==row.Name||match[2].length>64||value===null||
+        (match[3]&&(!pdhIndexedInstances||Number(match[3])>1024)))return [];
+    const key=row.Name.toLowerCase();
+    if(instances.has(key))return [];
+    instances.add(key);
     const engine=match[1].toLowerCase();
     const total=(engines.get(engine)??0)+value;
     if(total>100)return [];
@@ -70,7 +79,7 @@ export function parseWindowsGpuTypeperf(input){
       mem[kind].set(id,Math.round(value));
     }
   }
-  const rows=parseWindowsGpu(JSON.stringify(engines));
+  const rows=parseWindowsGpu(JSON.stringify(engines),{pdhIndexedInstances:true});
   if(!rows.length)return [];
   const total=kind=>{
     if(invalid.has(kind)||!mem[kind].size)return null;

@@ -155,7 +155,7 @@ test('strict click never downgrades to pointer input when InvokePattern is absen
     window_id:'0x240',strict_target_id:true};
   let strict='';
   await uiAction(args,{runPowerShellFn:async program=>{
-    strict=program;return {stdout:'{}'};
+    strict=program;return {stdout:JSON.stringify({action:'click',backend:'InvokePattern'})};
   }});
   const click=strict.slice(strict.indexOf(" 'click'{"),strict.indexOf(" 'set_value'{"));
   assert.match(click,/InvokePattern/);
@@ -166,12 +166,14 @@ test('strict click never downgrades to pointer input when InvokePattern is absen
     'strict UIA action must not install or load the coordinate-mouse helper');
   let legacy='';
   await uiAction({...args,strict_target_id:false},{
-    runPowerShellFn:async program=>{legacy=program;return {stdout:'{}'};}
+    runPowerShellFn:async program=>{legacy=program;return {stdout:JSON.stringify({action:'click',backend:'pointer'})};}
   });
   const legacyClick=legacy.slice(legacy.indexOf(" 'click'{"),legacy.indexOf(" 'set_value'{"));
-  assert.match(legacyClick,/mouse_event/);
-  const helper=WINDOWS_INTEROP['ui-mouse'].file;
-  assert.match(legacy,helper.endsWith('.cs')?/ui-mouse\.cs/:/ui-mouse\.dll/,
+  assert.match(legacyClick,/Move-RemcpPointer/);
+  assert.match(legacyClick,/Send-RemcpClick 2 4/);
+  assert.doesNotMatch(legacyClick,/mouse_event/);
+  const helper=WINDOWS_INTEROP.pointer.file;
+  assert.match(legacy,helper.endsWith('.cs')?/pointer\.cs/:/pointer\.dll/,
     'legacy pointer fallback must load its integrity-checked helper');
 });
 

@@ -80,6 +80,10 @@ export async function callAgentRuntimeTool({mcp,params,options={},serverUrl,devi
   const {desktopIce:authorizedDesktopIce,...runtimeOptions}=options;
   const desktopIce=authorizedDesktopIce===true;
   const safe={name:params?.name,arguments:params?.arguments};
+  // A runtime can restart independently of the agent. Never trust a cached version.
+  if((safe.name==='pointer'||safe.name==='drag_drop')&&Object.hasOwn(safe.arguments??{},'windows_target')&&
+     mcp.getServerCapabilities?.()?.experimental?.['remcp/windows-target']?.version!==1)
+    throw Error('windows_target_unsupported');
   if(privateMaintenanceTool(safe.name))throw Error('workspace_maintenance_approval_required');
   // The local tool supports 120 seconds, but a remote call must leave
   // room for startup, container finalization and returning its result.

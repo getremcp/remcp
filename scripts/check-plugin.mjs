@@ -2,7 +2,7 @@
 // Dependency-free validation shared with the public npm/plugin repository.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
@@ -198,6 +198,22 @@ export function parseStoredPluginArchive(zip) {
   return entries;
 }
 
+// ZIP member names are portable slash-separated paths, independent of the
+// host filesystem's separator. Keep the existing exact membership check.
+export function assertBundledSkillReferences(files, read) {
+  for (const file of files.filter(file => file.endsWith('.md'))) {
+    for (const match of read(file).toString().matchAll(/\]\((references\/[^)#]*)(?:#[^)]*)?\)/g)) {
+      const reference = match[1];
+      assert.ok(
+        !/[:\\\p{Cc}]/u.test(reference) &&
+        reference.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..'),
+        `noncanonical reference in ${file}`,
+      );
+      assert.ok(files.includes(posix.join(posix.dirname(file), reference)), `missing reference in ${file}: ${reference}`);
+    }
+  }
+}
+
 export function checkPlugin(root = fileURLToPath(new URL('..', import.meta.url))) {
   const read = file => readFileSync(join(root, file));
   const plugin = JSON.parse(read('plugin.json'));
@@ -304,11 +320,7 @@ export function checkPlugin(root = fileURLToPath(new URL('..', import.meta.url))
     ['change-code-and-verify','remcp-operator','safe-destructive-operations','transfer-files-between-machines'],
     'the OpenAI archive contains only the four reviewed skills',
   );
-  for (const file of files.filter(file => file.endsWith('.md'))) {
-    for (const match of read(file).toString().matchAll(/\]\((references\/[^)#]+)(?:#[^)]*)?\)/g)) {
-      assert.ok(files.includes(join(dirname(file), match[1])), `missing reference in ${file}: ${match[1]}`);
-    }
-  }
+  assertBundledSkillReferences(files, read);
   // Validate the actual uploads, not just the source tree. Our ZIP writer stores entries without
   // compression so this check runs in a bare checkout without installing an unzip dependency.
 

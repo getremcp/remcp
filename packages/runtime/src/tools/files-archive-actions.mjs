@@ -16,7 +16,7 @@ import { clampInteger, decodeText, displayPath, fail, fitsOutput, globToRegExp, 
 
 
 import { ensureDirectoryPath } from './files-secure-paths.mjs';
-import { MAX_ARCHIVE_EXPANDED_BYTES, archiveExpandedSize, archiveTarExpandedSize, archiveTool, assertArchiveExpandedSize, assertExtractedTree, copyTreeContents, installExtractedTree, moveArchiveFile, recoverExtractionArtifacts, safeArchiveEntry, snapshotRegularFile } from './files-archive-safety.mjs';
+import { MAX_ARCHIVE_EXPANDED_BYTES, archiveExpandedSize, archiveTarExpandedSize, windowsArchiveExpandedSize, archiveTool, assertArchiveExpandedSize, assertExtractedTree, copyTreeContents, installExtractedTree, moveArchiveFile, recoverExtractionArtifacts, safeArchiveEntry, snapshotRegularFile } from './files-archive-safety.mjs';
 
 export async function createArchiveTool(args, extra = {}) {
   const tools = archiveTool();
@@ -144,11 +144,14 @@ export async function extractArchiveTool(args) {
       const names = String(listing.stdout || '').split(/\r?\n/).filter(Boolean);
       if (names.length > 100_000 || names.some(name => !safeArchiveEntry(name))) fail('Archive contains an unsafe path or too many entries');
       const verboseFlags = format === 'tar.gz' ? '-tvzf' : format === 'tar.bz2' ? '-tvjf' : format === 'tar.xz' ? '-tvJf' : '-tvf';
-      const details = spawnSync(tools.tar, [verboseFlags, archiveSnapshot], { encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide:true });
+      const detailArgs = process.platform === 'win32' ? ['--numeric-owner', verboseFlags, archiveSnapshot] : [verboseFlags, archiveSnapshot];
+      const details = spawnSync(tools.tar, detailArgs, { encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide:true });
       if (details.error || details.status !== 0) fail(`Could not inspect archive sizes: ${(details.stderr || details.error?.message || `exit ${details.status}`).trim()}`);
       const detailLines = String(details.stdout || '').split(/\r?\n/);
       if (detailLines.some(line => /^[bclph]/.test(line))) fail('Archive contains a link or special file; archive destination is unsafe');
-      const expandedBytes = archiveTarExpandedSize(detailLines, 'archive', names.length);
+      const expandedBytes = process.platform === 'win32'
+        ? windowsArchiveExpandedSize(detailLines, names, 'archive')
+        : archiveTarExpandedSize(detailLines, 'archive', names.length);
       assertArchiveExpandedSize(expandedBytes, 'archive');
       const flags = format === 'tar.gz' ? '-xzf' : format === 'tar.bz2' ? '-xjf' : format === 'tar.xz' ? '-xJf' : '-xf';
       const result = spawnSync(tools.tar, [flags, archiveSnapshot, '-C', staging], { encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide:true });

@@ -249,7 +249,7 @@ test('browser_action separates type payload from browser text locators and prese
   assert.equal(
     browserActionInputValue({ selector:'#message', text:'Антон ✓ ReMCP' }, 'type'),
     'Антон ✓ ReMCP',
-    'the public browser_action text field must reach Input.insertText',
+    'the public browser_action text field must reach the guarded text edit',
   );
   assert.equal(browserActionLocatorText({ selector:'#message', text:'typed' }, 'type'), null);
   assert.equal(browserActionLocatorText({ browser_text:'Search', text:'typed' }, 'type'), 'Search');

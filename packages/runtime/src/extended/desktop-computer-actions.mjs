@@ -1,4 +1,7 @@
 import os from 'node:os';
+import { isTerminalPointerError } from './windows-checked-pointer.mjs';
+import { routeAutomaticClick } from './desktop-click-routing.mjs';
+import { hasExplicitBrowserTypeTarget, isTerminalBrowserTypeError, routeComputerType } from './desktop-type-routing.mjs';
 import process from 'node:process';
 import { fileToolHandlers } from '../tools/files.mjs';
 import { liveConfig, runtimeConfig } from '../config.mjs';
@@ -40,6 +43,7 @@ export function browserComputerAction(args, action) {
     target_id: args.target_id,
     title: args.title,
     url_contains: args.url_contains,
+    ...(action==='type'&&args.expected_origin!=null?{expected_origin:args.expected_origin}:{}),
     timeout_ms: args.timeout_ms,
     action: mapped,
     selector: args.selector,
@@ -121,7 +125,7 @@ export async function computerAction(args = {}) {
       } catch (error) {
         const failure = { index, ok:false, action:step.action || null, error:String(error?.message || error).slice(0, 1000) };
         results.push(failure);
-        if (stopOnError) return jsonResult({ action:'batch', ok:false, stopped_at:index, completed:index, results });
+        if (stopOnError || isTerminalPointerError(error) || isTerminalBrowserTypeError(error)) return jsonResult({ action:'batch', ok:false, stopped_at:index, completed:index, results });
       }
     }
     return jsonResult({ action:'batch', ok:results.every(row => row.ok), completed:results.length, results });
@@ -174,37 +178,13 @@ export async function computerAction(args = {}) {
   });
   const windowTextTarget = () => computerActionWindowTextArgs(args);
 
-  if (action === 'type') {
-    if (target === 'browser') return browserComputerAction(args, 'type');
-    if (target === 'ocr' || target === 'coordinates') {
-      throw new Error('computer_action type requires a native UI, browser, or window target');
-    }
-    if (target === 'window') return typeText(windowTextTarget());
-    if (!automatic) return typeText({ ...args, method:args.method || 'accessibility' });
-
-    const failures = [];
-    if (hasUi) {
-      try { return await typeText({ ...args, method:'accessibility' }); }
-      catch (error) {
-        if (pinnedUi) throw stalePinnedUiElement();
-        failures.push(`accessibility: ${String(error?.message || error).slice(0, 300)}`);
-      }
-    }
-    if (hasBrowser) {
-      if (await browserCapabilityAvailable(args.endpoint, 300)) {
-        try { return await browserComputerAction(args, 'type'); }
-        catch (error) { failures.push(`browser DOM: ${String(error?.message || error).slice(0, 300)}`); }
-      } else {
-        failures.push('browser DOM: no local CDP endpoint is available');
-      }
-    }
-    if (args.window_id || args.pid != null || args.app || args.window_title || args.title) {
-      try { return await typeText(windowTextTarget()); }
-      catch (error) { failures.push(`window: ${String(error?.message || error).slice(0, 300)}`); }
-    }
-    if (failures.length) throw new Error(`computer_action type targeting failed: ${failures.join('; ')}`);
-    throw new Error('computer_action type requires a native UI, browser, or window target');
-  }
+  if (action === 'type') return routeComputerType(args,{
+    target,hasUi,pinnedUi,hasBrowser,
+    typeNative:typeText,windowTextArgs:windowTextTarget,
+    browserAvailable:()=>browserCapabilityAvailable(args.endpoint,300),
+    typeBrowser:()=>browserComputerAction(args,'type'),
+    staleUiError:stalePinnedUiElement,
+  });
 
   if (action === 'keyboard') {
     if (target === 'browser' && args.key && !args.shortcut && !Array.isArray(args.keys)) {
@@ -222,6 +202,7 @@ export async function computerAction(args = {}) {
       if (hasUi) {
         try { return await scroll(args); }
         catch (error) {
+          if (isTerminalPointerError(error)) throw error;
           if (pinnedUi) throw stalePinnedUiElement();
           uiError = error;
         }
@@ -309,29 +290,15 @@ export async function computerAction(args = {}) {
 
   if (['click','double_click','right_click','move','down','up'].includes(action)) {
     if (action === 'click' && automatic) {
-      const failures = [];
-      if (hasUi) {
-        try { return await uiAction({ ...args, action:'click' }); }
-        catch (error) {
-        if (pinnedUi) throw stalePinnedUiElement();
-        failures.push(`accessibility: ${String(error?.message || error).slice(0, 300)}`);
-      }
-      }
-      if (hasBrowser) {
-        if (await browserCapabilityAvailable(args.endpoint, 300)) {
-          try { return await browserComputerAction(args, 'click'); }
-          catch (error) { failures.push(`browser DOM: ${String(error?.message || error).slice(0, 300)}`); }
-        } else {
-          failures.push('browser DOM: no local CDP endpoint is available');
-        }
-      }
-      if (hasOcr) {
-        try { return await clickOcrText({ ...args, ocr_text:ocrNeedle }); }
-        catch (error) { failures.push(`OCR: ${String(error?.message || error).slice(0, 300)}`); }
-      }
-      if (hasCoordinates) return pointer({ ...args, action:'click' });
-      if (failures.length) throw new Error(`computer_action click targeting failed: ${failures.join('; ')}`);
-      throw new Error('computer_action click requires a UI/browser/OCR target or x/y coordinates');
+      return routeAutomaticClick({
+        nativeWindows:process.platform==='win32',
+        clickUi:hasUi?()=>uiAction({...args,action:'click'}):null,
+        staleUiError:pinnedUi?stalePinnedUiElement:null,
+        browserAvailable:()=>browserCapabilityAvailable(args.endpoint,300),
+        clickBrowser:hasBrowser?()=>browserComputerAction(args,'click'):null,
+        clickOcr:hasOcr?()=>clickOcrText({...args,ocr_text:ocrNeedle}):null,
+        clickCoordinates:hasCoordinates?()=>pointer({...args,action:'click'}):null,
+      });
     }
     if (inferredTarget === 'browser') {
       if (action !== 'click') throw new Error(`Browser target does not support ${action}; use browser_action or coordinates`);
@@ -383,6 +350,7 @@ export function computerActionRequiresDesktop(args = {}) {
   const action = String(args?.action || '');
   const target = String(args?.target || args?.target_type || 'auto');
   if (action === 'wait') return false;
+  if (action === 'type' && hasExplicitBrowserTypeTarget(args,target)) return false;
   if (action === 'batch') {
     return !Array.isArray(args.steps) || args.steps.some(computerActionRequiresDesktop);
   }

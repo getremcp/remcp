@@ -191,10 +191,18 @@ async function darwinStatic(){
 }
 export function parseWindowsStorage(input){
   let raw;try{raw=JSON.parse(input);}catch{return [];}
-  return (Array.isArray(raw)?raw:[raw]).slice(0,8).flatMap(r=>{
-    const id=typeof r?.DeviceId==='string'?r.DeviceId:String(r?.DeviceId??'');
-    if(!/^\d{1,3}$/.test(id))return [];
-    return [{id:'disk'+id,model:null,source:'windows-reliability',health:null,wearPercent:num(r.Wear,255),temperatureCelsius:num(r.Temperature,125,1),powerOnHours:num(r.PowerOnHours,1e9)}];
+  // DeviceId is ambiguous on a bare reliability counter: it may be a
+  // PhysicalDisk.DeviceId or an MSFT_Disk.Number. Only accept the latter
+  // when the bounded collector explicitly queried that MSFT_Disk object.
+  const rows=(Array.isArray(raw)?raw:[raw]).slice(0,8);
+  const measured=(value,max,min=0)=>Number.isInteger(value)?num(value,max,min):null;
+  return rows.flatMap(r=>{
+    const number=measured(r?.DiskNumber,999);
+    if(r?.Association!=='msft-disk-number'||number===null||r.DeviceId!==String(number)||
+       rows.filter(v=>v?.DiskNumber===number).length!==1)return [];
+    const wearPercent=measured(r.Wear,255),temperatureCelsius=measured(r.Temperature,125,1),powerOnHours=measured(r.PowerOnHours,65535);
+    if(wearPercent===null&&temperatureCelsius===null&&powerOnHours===null)return [];
+    return [{id:'disk'+number,association:'msft-disk-number',model:null,source:'windows-reliability',health:null,wearPercent,temperatureCelsius,powerOnHours}];
   });
 }
 // Emit completed categories separately. A slow storage provider must not
@@ -210,13 +218,17 @@ export function parseWindowsStatic(input){
   return {...(found.has('cpu')?{cpuDetails:duplicates.has('cpu')?null:parseWindowsCpuPassport(found.get('cpu'))}:{}),memoryModules:duplicates.has('memory')?[]:parseWindowsMemory(found.get('memory')),
     storage:duplicates.has('storage')?[]:parseWindowsStorage(JSON.stringify(found.get('storage')??[])),...(found.has('disks')||found.has('adapters')?{passport:{disks:duplicates.has('disks')?[]:parseWindowsDisks(found.get('disks')),adapters:duplicates.has('adapters')?[]:parseWindowsAdapters(found.get('adapters'))}}:{})};
 }
+// The existing 8.5s subprocess limit also bounds this read-only disk query.
+export const WINDOWS_DISK_RELIABILITY_SCRIPT="try {$s=@(foreach($d in @(Get-CimInstance -OperationTimeoutSec 3 -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Disk -ErrorAction Stop | Select-Object -First 8)){try {if($null -eq $d.Number){continue};$r=@(Get-StorageReliabilityCounter -Disk $d -ThrottleLimit 1 -ErrorAction Stop);if($r.Count -ne 1 -or [string]$r[0].DeviceId -cne $d.Number.ToString([Globalization.CultureInfo]::InvariantCulture)){continue}; [pscustomobject]@{Association='msft-disk-number';DiskNumber=$d.Number;DeviceId=[string]$r[0].DeviceId;Temperature=$r[0].Temperature;Wear=$r[0].Wear;PowerOnHours=$r[0].PowerOnHours}}catch{}}); @{kind='storage';rows=$s} | ConvertTo-Json -Compress -Depth 4} catch {}";
 const windowsStaticParts=[
   "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'",
   "try {$m=@(Get-CimInstance -OperationTimeoutSec 3 Win32_PhysicalMemory | Select-Object Capacity,SMBIOSMemoryType,ConfiguredClockSpeed); @{kind='memory';rows=$m} | ConvertTo-Json -Compress -Depth 4} catch {}",
   "try {$d=@(Get-CimInstance -OperationTimeoutSec 3 Win32_DiskDrive | Select-Object Index,Size,Model,FirmwareRevision,InterfaceType,BytesPerSector); @{kind='disks';rows=$d} | ConvertTo-Json -Compress -Depth 4} catch {}",
   "try {$g=@(Get-CimInstance -OperationTimeoutSec 3 Win32_VideoController | Select-Object Name,DriverVersion,PNPDeviceID); @{kind='adapters';rows=$g} | ConvertTo-Json -Compress -Depth 4} catch {}",
   "try {$c=@(Get-CimInstance -OperationTimeoutSec 3 Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,L2CacheSize,L3CacheSize,MaxClockSpeed,Architecture); @{kind='cpu';rows=$c} | ConvertTo-Json -Compress -Depth 4} catch {}",
-  "try {$s=@(Get-CimInstance -OperationTimeoutSec 3 -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_StorageReliabilityCounter | Select-Object DeviceId,Temperature,Wear,PowerOnHours); @{kind='storage';rows=$s} | ConvertTo-Json -Compress -Depth 4} catch {}",
+  // Get-StorageReliabilityCounter -Disk binds the counter to the OS disk,
+  // not a possibly unrelated PhysicalDisk.DeviceId. No serials/IDs retained.
+  WINDOWS_DISK_RELIABILITY_SCRIPT,
 ];
 async function windowsStatic(){
   const memoryModules=await windowsSmbiosMemory();

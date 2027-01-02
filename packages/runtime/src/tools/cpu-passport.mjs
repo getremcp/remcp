@@ -62,6 +62,12 @@ export function parseWindowsCpuPassport(raw){
  const architecture=({0:'x86',5:'arm',6:'ia64',9:'x86_64',12:'arm64'})[same('Architecture')]??null;
  return {source:'windows-cim',model:label(same('Name')),vendor:label(same('Manufacturer')),architecture,logicalCpus,physicalCores,sockets:rows.length,coresPerSocket:integer(same('NumberOfCores'),65536),threadsPerCore:null,numaNodes:null,family:null,modelNumber:null,stepping:null,minMHz:null,maxMHz:bounded(same('MaxClockSpeed'),100000,1),virtualization:null,features:[],caches};
 }
+// Reuse a directly reported Windows package/core count only when this
+// observation's logical CPU count agrees; never infer physical cores from SMT.
+export function measuredWindowsPhysicalCores(details,logicalCpus){
+ return details?.source==='windows-cim'&&Number.isSafeInteger(logicalCpus)&&logicalCpus>=1&&logicalCpus<=4096&&details.logicalCpus===logicalCpus&&
+  Number.isSafeInteger(details.physicalCores)&&details.physicalCores>=1&&details.physicalCores<=logicalCpus?details.physicalCores:null;
+}
 let cached=null,pending=null;
 export async function cpuPassport(){
  if(cached&&Date.now()-cached.at<300000)return cached.value;
